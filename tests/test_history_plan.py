@@ -1226,3 +1226,86 @@ def test_d7_custom_with_something_other_than_a_list_stays_open(sides):
     )
 
     assert result["ops"] == [] and key in result["open"] and _decision(result, key)["error"]
+
+
+# ─── D4 replace: the old scene goes to the trash and the new one takes its place ───
+
+
+def _order(project):
+    from white_words.scriptwriting.core.history import logical
+
+    conn = __import__("sqlite3").connect(str(project / ".story" / "story.db"))
+    try:
+        return logical.order_of(conn)["scene:seq-discovery"]
+    finally:
+        conn.close()
+
+
+def _apply_all(project, result):
+    from white_words.scriptwriting.core.drafts import apply_op
+
+    for op in result["ops"]:
+        assert apply_op(project, op).get("success"), op
+
+
+def test_replace_trashes_the_holder_and_the_new_scene_takes_its_position(sides):
+    from white_words.scriptwriting.core.history import logical
+
+    base, ours, theirs = sides
+    reorder(ours, "scene", ["central-room-night", "central-room-day", "the-core-day"], "ours")
+    _scene_with_role(theirs, "rival", "the-resistance", "inciting_incident")
+
+    result = _resolved(
+        base, ours, theirs, "entity:scene:rival#D4", "replace", selection=["entity:scene:rival"]
+    )
+
+    kinds = [op["op"] for op in result["ops"]]
+    assert kinds.index("delete") < kinds.index("create") < kinds.index("reorder")
+    [gone] = [op for op in result["ops"] if op["op"] == "delete"]
+    assert gone["entity_id"] == "central-room-day"
+    assert "replaced by “rival”" in gone["summary"]
+    _apply_all(ours, result)
+    assert _order(ours) == ["central-room-night", "rival", "the-core-day"]
+    shapes = logical.of_project(ours)
+    assert "central-room-day" not in shapes
+    assert [r["role"] for r in shapes["rival"]["fields"]["plot_roles"]] == ["inciting_incident"]
+
+
+def test_replace_of_the_first_scene_puts_the_new_one_first(sides):
+    base, ours, theirs = sides
+    reorder(ours, "scene", ["central-room-day", "central-room-night", "the-core-day"], "ours")
+    _scene_with_role(theirs, "rival", "the-resistance", "inciting_incident")
+
+    result = _resolved(
+        base, ours, theirs, "entity:scene:rival#D4", "replace", selection=["entity:scene:rival"]
+    )
+    _apply_all(ours, result)
+
+    assert _order(ours) == ["rival", "central-room-night", "the-core-day"]
+
+
+def test_replace_says_what_the_old_scene_takes_with_it(sides):
+    base, ours, theirs = sides
+    _scene_with_role(theirs, "rival", "the-resistance", "inciting_incident")
+
+    result = _resolved(
+        base, ours, theirs, "entity:scene:rival#D4", "replace", selection=["entity:scene:rival"]
+    )
+
+    [gone] = [op for op in result["ops"] if op["op"] == "delete"]
+    assert "its cast:" in gone["summary"]
+
+
+def test_theirs_keeps_the_old_scene_and_only_takes_the_role_from_it(sides):
+    base, ours, theirs = sides
+    _scene_with_role(theirs, "rival", "the-resistance", "inciting_incident")
+
+    result = _resolved(
+        base, ours, theirs, "entity:scene:rival#D4", "theirs", selection=["entity:scene:rival"]
+    )
+
+    assert [op["op"] for op in result["ops"] if op["op"] == "delete"] == []
+    [release] = [
+        op for op in result["ops"] if op["op"] == "edit" and op["entity_id"] == "central-room-day"
+    ]
+    assert all(r["role"] != "inciting_incident" for r in release["data"]["plot_roles"])

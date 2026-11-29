@@ -209,6 +209,8 @@ class _Context:
         self.arriving: dict[str, list[str]] = {}  # parent order key → ids entering
         self.leaving: dict[str, set[str]] = {}
         self.take_order: dict[str, list[str]] = {}
+        self.replacing: dict[str, str] = {}  # incoming scene id → the holder it replaces
+        self.placed: dict[str, str] = {}  # incoming id → "start", "end" or the id to follow
         self.cancelled: set[str] = set()
         self.planned_creates: set[str] = set()  # ids this plan already emits a create for
         self.placement_checks: list[tuple[str, str, str]] = []  # deferred D3 checks
@@ -654,6 +656,7 @@ def _emit_create(
     roles = _check_roles(ctx, target_id, entity_type, fields.get("plot_roles"))
     if roles is not None:
         fields["plot_roles"] = roles
+    _take_the_holders_place(ctx, target_id, fields)
     ctx.op(
         "create",
         source=f"entity:{entity_type}:{target_id}",
@@ -963,7 +966,10 @@ def _check_roles(ctx: _Context, scene_id: str, entity_type: str, entries) -> lis
                 "holder": {"id": holder, "name": ctx.name("ours", holder)},
             },
         )
-        if choice in ("theirs", "replace"):
+        if choice == "replace":
+            ctx.released.add((holder, plot, role))
+            _replace_holder(ctx, scene_id, holder, plot, role)
+        elif choice == "theirs":
             ctx.released.add((holder, plot, role))
             _emit_release(ctx, holder, plot, role)
         elif choice == "mine":
@@ -979,6 +985,50 @@ def _check_roles(ctx: _Context, scene_id: str, entity_type: str, entries) -> lis
                     for e in out
                 ]
     return out if out != list(entries) else None
+
+
+def _replace_holder(ctx: _Context, scene_id: str, holder: str, plot: str, role: str) -> None:
+    """D4 `replace`: the old scene goes to the trash and the incoming one takes its place.
+
+    Everything the old scene held goes with it, so the operation says what that is; a
+    restore from the trash puts it all back (nothing is erased).
+    """
+    ctx.replacing[scene_id] = holder
+    fields = ctx.o[0][holder]["fields"]
+    lost = [
+        f"{e.get('role', '').replace('_', ' ')} in “{ctx.name('ours', e.get('plot'))}”"
+        for e in fields.get("plot_roles") or []
+        if isinstance(e, dict) and not (e.get("plot") == plot and e.get("role") == role)
+    ]
+    cast = [ctx.name("ours", c) for c in fields.get("characters") or []]
+    also = "".join(
+        [
+            f"; its roles in other plots: {', '.join(lost)}" if lost else "",
+            f"; its cast: {', '.join(cast)}" if cast else "",
+        ]
+    )
+    ctx.op(
+        "delete",
+        op="delete",
+        entity_type="scene",
+        entity_id=holder,
+        summary=f"Move “{ctx.name('ours', holder)}” to the trash, replaced by "
+        f"“{ctx.name('theirs', scene_id)}”{also}",
+    )
+
+
+def _take_the_holders_place(ctx: _Context, target_id: str, fields: dict) -> None:
+    """The incoming scene goes where the scene it replaces was, in that scene's sequence."""
+    holder = ctx.replacing.get(target_id)
+    if holder is None:
+        return
+    sequence = ctx.o[0][holder]["fields"].get("sequence_id")
+    fields["sequence_id"] = sequence
+    key = f"scene:{sequence}"
+    order = ctx.o[1].get(key, [])
+    at = order.index(holder) if holder in order else None
+    ctx.placed[target_id] = "end" if at is None else (order[at - 1] if at else "start")
+    ctx.leaving.setdefault(key, set()).add(holder)
 
 
 def _released_by_selection(ctx: _Context, holder: str, plot: str, role: str) -> bool:
@@ -1196,7 +1246,10 @@ def _settle_orders(ctx: _Context) -> None:
             wanted = [i for i in ctx.take_order[key] if i in result or i in entering]
             result = wanted + [i for i in result if i not in wanted]
         for entity_id in entering:
-            result = _place(ctx, key, entity_id, result)
+            if entity_id in ctx.placed:
+                result = _insert_after(result, ctx.placed[entity_id], entity_id)
+            else:
+                result = _place(ctx, key, entity_id, result)
         expected = (set(current) - leaving) | set(entering)
         assert set(result) == expected and len(result) == len(expected), (
             f"incomplete sibling list for {key}: reorder would renumber a partial set"
@@ -1210,6 +1263,16 @@ def _settle_orders(ctx: _Context) -> None:
                 ordered_ids=result,
                 summary=f"Place the arriving {entity_type}(s) in {parent}",
             )
+
+
+def _insert_after(result: list[str], after: str, entity_id: str) -> list[str]:
+    """`after` is "start", "end", or the id of a sibling to follow (the end if it is gone)."""
+    if after == "start":
+        return [entity_id] + result
+    if after in result:
+        cut = result.index(after) + 1
+        return result[:cut] + [entity_id] + result[cut:]
+    return result + [entity_id]
 
 
 def _place(ctx: _Context, parent_key: str, entity_id: str, result: list[str]) -> list[str]:
