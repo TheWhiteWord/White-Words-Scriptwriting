@@ -18,25 +18,31 @@ LOCATION_RE = re.compile(
 _TITLE_FIELD = re.compile(r"^(tl|tc|tr|cc|bl|br):\s")
 
 
-def render_html(text: str) -> str:
-    """A composed screenplay as the Script view shows it: Fountain HTML with scene numbers.
+def escape_tokens(tokens: list[dict]) -> list[dict]:
+    """Make lexer tokens safe for `tokens_to_html`, which does not escape what it is given.
 
-    The lexer leaves token text as written and `tokens_to_html` does not escape it, so a
-    scene that contains `<` would become markup; text and numbers are escaped here, after
-    lexing, so Fountain's own `>` syntax has already been consumed.
+    A scene is free text, so `<` in it would become markup. Escaping happens after
+    lexing, once Fountain's own `>` syntax has been consumed.
     """
+    safe = []
+    for token in tokens:
+        token = {**token}
+        if token.get("text"):
+            token["text"] = escape(token["text"], quote=False)
+        if token.get("number") is not None:
+            token["number"] = escape(str(token["number"]))
+        safe.append(token)
+    return safe
+
+
+def render_html(text: str) -> str:
+    """A composed screenplay as the Script view shows it: Fountain HTML with scene numbers."""
     tokens = [
         t
         for t in fountain_parse(text)["tokens"]
         if t.get("text") and not _TITLE_FIELD.match(t["text"])
     ]
-    safe = []
-    for token in tokens:
-        token = {**token, "text": escape(token["text"], quote=False)}
-        if token.get("number") is not None:
-            token["number"] = escape(str(token["number"]))
-        safe.append(token)
-    return tokens_to_html(safe)
+    return tokens_to_html(escape_tokens(tokens))
 
 
 def extract_scenes(screenplay_content: str) -> list[dict]:

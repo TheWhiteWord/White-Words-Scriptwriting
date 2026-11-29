@@ -56,3 +56,16 @@ def test_title_page_fields_are_not_part_of_the_body():
 
 def test_an_empty_screenplay_is_empty_html():
     assert render_html("") == ""
+
+
+def test_the_script_views_own_html_escapes_scene_text_too():
+    """`app/stats.py` feeds the Script view through the same lexer and renderer."""
+    from white_words.scriptwriting.app.stats import _compute_screenplay_stats
+
+    html = _compute_screenplay_stats(
+        "INT. <img src=x onerror=alert(1)> - DAY\n\nHe reads <script>alert(2)</script>.\n"
+    )["scriptHtml"]
+
+    assert "<img" not in html and "<script" not in html
+    assert "&lt;script&gt;" in html
+    assert "fountain-scene_heading" in html

@@ -83,6 +83,7 @@ def _compute_screenplay_stats(screenplay_text, scene_headings=None):
             parse as fountain_parse,
             tokens_to_html,
         )
+        from white_words.scriptwriting.core.screenplay import escape_tokens
     except ImportError:
         return None
 
@@ -249,7 +250,7 @@ def _compute_screenplay_stats(screenplay_text, scene_headings=None):
         for t in tokens
         if t.get("text") and not re.match(r"^(tl|tc|tr|cc|bl|br):\s", t.get("text", ""))
     ]
-    script_html = tokens_to_html(script_tokens)
+    script_html = tokens_to_html(escape_tokens(script_tokens))
 
     return {
         "lengthStats": length_stats,
