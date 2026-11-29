@@ -45,8 +45,8 @@ CATALOGUE: dict[str, dict] = {
     "D2": {"kind": "conflict", "options": ("mine", "theirs", "custom"), "default": "mine"},
     "D3": {
         "kind": "placement",
-        "options": ("after-predecessor", "before-successor", "pick"),
-        "default": "after-predecessor",
+        "options": ("proposed", "pick"),
+        "default": "proposed",
         # §7.5: a proposal, and "override always allowed". The default is applied and
         # the position is reported; it never blocks Apply.
         "optional": True,
@@ -650,6 +650,9 @@ def _emit_create(
             entity_type, fields, by_id=rewrite_id, by_name=_name_map(ctx, rewrite_id)
         )
     fields, sections = {**fields, **overrides[0]}, {**sections, **overrides[1]}
+    # Before references resolve: a picked home that exists means the one in theirs, which
+    # the target may lack, is no longer something this scene needs.
+    _take_the_picked_place(ctx, entity_type, entity_id, target_id, fields)
     fields, sections = _resolve(ctx, entity_type, entity_id, fields, sections, seen={entity_id})
     if entity_id in ctx.cancelled:
         return
@@ -793,30 +796,107 @@ def _parent_key(entity_type: str, fields: dict) -> str | None:
     return None
 
 
-def _check_placement(ctx: _Context, entity_type: str, source_id: str, parent: str) -> None:
-    """D3: where an arriving child goes, when the target cannot host it as-is.
+PARENT_FIELD = {"scene": "sequence_id", "sequence": "act_id"}
 
-    §7.5's default — after the child that preceded it in the source, else before the one
-    that followed, else the end — needs no decision: `_place` applies it and the plan
-    reports the position. A decision is required only when the container itself is not
-    in the target and this plan is not bringing it, because then there is no list to
-    insert into and the user must choose a home.
+
+def _picked(ctx: _Context, entity_type: str, value) -> tuple[str, str] | None:
+    """A `pick` answer's `{container, after}` when the target can honour it."""
+    if not isinstance(value, dict):
+        return None
+    container, after = value.get("container"), value.get("after") or "end"
+    shape = ctx.o[0].get(container) if isinstance(container, str) else None
+    if shape is None or shape["type"] != PARENT_TYPE[entity_type]:
+        return None
+    siblings = ctx.o[1].get(f"{entity_type}:{container}", [])
+    if after not in ("start", "end") and after not in siblings:
+        return None
+    return container, after
+
+
+def _take_the_picked_place(
+    ctx: _Context, entity_type: str, source_id: str, target_id: str, fields: dict
+) -> None:
+    """D3 `pick`: the arriving child goes into the container, and after the sibling, chosen."""
+    if entity_type not in PARENT_FIELD or target_id in ctx.replacing:
+        return
+    answer = ctx.chosen.get(f"entity:{entity_type}:{source_id}#D3")
+    if not answer or answer[0] != "pick":
+        return
+    picked = _picked(ctx, entity_type, answer[2])
+    if picked is None:
+        return
+    fields[PARENT_FIELD[entity_type]] = picked[0]
+    ctx.placed[target_id] = picked[1]
+
+
+def _containers(ctx: _Context, entity_type: str) -> list[dict]:
+    """The containers the target has to put an arriving child in, with what they hold."""
+    wanted = PARENT_TYPE[entity_type]
+    return [
+        {
+            "id": cid,
+            "name": ctx.name("ours", cid),
+            "children": [
+                {"id": c, "name": ctx.name("ours", c)}
+                for c in ctx.o[1].get(f"{entity_type}:{cid}", [])
+            ],
+        }
+        for cid, shape in ctx.o[0].items()
+        if shape["type"] == wanted
+    ]
+
+
+def _where(ctx: _Context, proposal: dict) -> str:
+    if proposal["after"]:
+        return f"after “{ctx.name('ours', proposal['after'])}”"
+    if proposal["before"]:
+        return f"before “{ctx.name('ours', proposal['before'])}”"
+    return "at the end"
+
+
+def _check_placement(ctx: _Context, entity_type: str, source_id: str, parent: str) -> None:
+    """D3: where an arriving child goes (§7.5).
+
+    Every arriving scene and sequence gets the decision. Its default is the proposal: after
+    the child that preceded it in the source, else before the one that followed, else the
+    end. `pick` names another container the target has, and a place in it, which also
+    spares the target a container it lacks (D5 would otherwise bring it along).
     """
-    if entity_type not in ("scene", "sequence"):
+    if entity_type not in PARENT_FIELD:
         return
-    if _parent_present(ctx, parent) or parent in ctx.arriving:
-        return
-    ctx.decide(
+    original = _parent_key(entity_type, ctx.t[0][source_id]["fields"])
+    name = ctx.name("theirs", source_id)
+    key, choice = ctx.decide(
         "D3",
         f"entity:{entity_type}:{source_id}",
         detail={
-            "message": f"“{ctx.name('theirs', source_id)}” arrives in "
-            f"{_container_name(ctx, parent)}, which the target does not have. "
-            "Bring it along, or place it in a sequence you already have.",
-            "parent": parent,
-            "proposal": _proposal(ctx, source_id, parent),
+            "message": f"“{name}” will go {_where(ctx, _proposal(ctx, source_id, original))} "
+            f"in “{_container_name(ctx, original)}”.",
+            "parent": original,
+            "proposal": _proposal(ctx, source_id, original),
+            "choices": _containers(ctx, entity_type),
         },
     )
+    if choice != "pick":
+        return
+    decision = ctx.decision(key)
+    picked = _picked(ctx, entity_type, decision["value"])
+    if picked is None:
+        ctx.reject(key, "Choose a place that exists in the target.")
+        return
+    decision["message"] = (
+        f"“{name}” will go into “{ctx.name('ours', picked[0])}”, "
+        f"{_after_text(ctx, entity_type, picked)}."
+    )
+
+
+def _after_text(ctx: _Context, entity_type: str, picked: tuple[str, str]) -> str:
+    container, after = picked
+    if after == "start":
+        return "at the start"
+    if after == "end":
+        return "at the end"
+    return f"after “{ctx.name('ours', after)}”"
 
 
 def _parent_present(ctx: _Context, parent: str) -> bool:

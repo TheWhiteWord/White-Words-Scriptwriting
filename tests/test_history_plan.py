@@ -578,7 +578,8 @@ def test_a_scene_whose_sequence_the_target_lacks_waits_for_the_brought_sequence(
     )
     keys = ["entity:sequence:seq-2", "entity:scene:scene-2"]
     result = plan.plan(base, ours, theirs, selection=keys)
-    assert [d for d in result["decisions"] if d["code"] == "D3"] == []
+    placements = [d for d in result["decisions"] if d["code"] == "D3"]
+    assert placements and result["open"] == []
     assert result["ready"] is True
 
 
@@ -606,7 +607,7 @@ def test_a_scene_whose_sequence_is_not_brought_is_a_d5(sides):
     assert "drop" not in d5[0]["options"]
 
 
-def test_a_scene_whose_sequence_the_target_has_needs_no_decision(sides):
+def test_a_scene_whose_sequence_the_target_has_needs_no_answer(sides):
     base, ours, theirs = sides
     create_entity(
         theirs,
@@ -622,8 +623,8 @@ def test_a_scene_whose_sequence_the_target_has_needs_no_decision(sides):
         {"Content": "Action."},
     )
     result = plan.plan(base, ours, theirs, selection=["entity:scene:extra"])
-    assert result["decisions"] == []
-    assert result["ready"] is True
+    assert [d["code"] for d in result["decisions"]] == ["D3"]
+    assert result["open"] == [] and result["ready"] is True
     [order] = [op for op in result["ops"] if op["op"] == "reorder"]
     assert order["ordered_ids"][-1] == "extra"
 
@@ -899,7 +900,7 @@ def test_a_collision_is_still_raised_when_the_holders_release_is_not_selected(si
     base, ours, theirs = sides
     _scene_with_role(theirs, "rival", "the-resistance", "inciting_incident")
     result = plan.plan(base, ours, theirs, selection=["entity:scene:rival"])
-    assert [d["code"] for d in result["decisions"]] == ["D4"]
+    assert [d["code"] for d in result["decisions"] if d["code"] != "D3"] == ["D4"]
 
 
 def test_the_role_release_and_create_apply_in_that_order(sides):
@@ -1231,12 +1232,12 @@ def test_d7_custom_with_something_other_than_a_list_stays_open(sides):
 # ─── D4 replace: the old scene goes to the trash and the new one takes its place ───
 
 
-def _order(project):
+def _order(project, key="scene:seq-discovery"):
     from white_words.scriptwriting.core.history import logical
 
     conn = __import__("sqlite3").connect(str(project / ".story" / "story.db"))
     try:
-        return logical.order_of(conn)["scene:seq-discovery"]
+        return logical.order_of(conn)[key]
     finally:
         conn.close()
 
@@ -1309,3 +1310,141 @@ def test_theirs_keeps_the_old_scene_and_only_takes_the_role_from_it(sides):
         op for op in result["ops"] if op["op"] == "edit" and op["entity_id"] == "central-room-day"
     ]
     assert all(r["role"] != "inciting_incident" for r in release["data"]["plot_roles"])
+
+
+# ─── D3: where an arriving scene or sequence goes ──────────────────────────────────────
+
+
+def _arriving_scene(theirs, entity_id="extra", sequence="seq-discovery"):
+    create_entity(
+        theirs,
+        "scene",
+        entity_id,
+        {
+            "sequence_id": sequence,
+            "int_ext": "INT.",
+            "location": "the-central-room",
+            "time_of_day": "DAY",
+            "title": entity_id.title(),
+        },
+        {"Content": "Action."},
+    )
+
+
+def _pick(base, ours, theirs, value, entity_id="extra", **kwargs):
+    key = f"entity:scene:{entity_id}#D3"
+    return _typed(
+        base, ours, theirs, key, "pick", value, selection=[f"entity:scene:{entity_id}"], **kwargs
+    )
+
+
+def test_an_arriving_scene_is_proposed_a_place_and_the_decision_never_blocks(sides):
+    base, ours, theirs = sides
+    _arriving_scene(theirs)
+    reorder(
+        theirs, "scene", ["central-room-day", "extra", "central-room-night", "the-core-day"], "t"
+    )
+
+    result = plan.plan(base, ours, theirs, selection=["entity:scene:extra"])
+
+    [d] = [d for d in result["decisions"] if d["code"] == "D3"]
+    assert d["choice"] == "proposed" and result["open"] == [] and result["ready"] is True
+    assert "after “Central Room - Day”" in d["message"]
+    [container] = [c for c in d["choices"] if c["id"] == "seq-discovery"]
+    assert [c["id"] for c in container["children"]] == [
+        "central-room-day",
+        "central-room-night",
+        "the-core-day",
+    ]
+
+
+def test_pick_puts_the_scene_at_the_start(sides):
+    base, ours, theirs = sides
+    _arriving_scene(theirs)
+
+    result = _pick(base, ours, theirs, {"container": "seq-discovery", "after": "start"})
+    _apply_all(ours, result)
+
+    assert _order(ours)[0] == "extra" and result["ready"] is True
+
+
+def test_pick_puts_the_scene_after_the_sibling_chosen(sides):
+    base, ours, theirs = sides
+    _arriving_scene(theirs)
+
+    result = _pick(
+        base, ours, theirs, {"container": "seq-discovery", "after": "central-room-night"}
+    )
+    _apply_all(ours, result)
+
+    assert _order(ours) == ["central-room-day", "central-room-night", "extra", "the-core-day"]
+
+
+def test_pick_can_name_another_sequence_the_target_has(sides):
+    base, ours, theirs = sides
+    create_entity(ours, "sequence", "seq-two", {"title": "Two", "act_id": "act-1"})
+    base2 = base  # the base predates seq-two: it is an addition on our side only
+    _arriving_scene(theirs)
+
+    result = _pick(base2, ours, theirs, {"container": "seq-two", "after": "end"})
+
+    [create] = [op for op in result["ops"] if op["op"] == "create"]
+    assert create["frontmatter"]["sequence_id"] == "seq-two"
+    _apply_all(ours, result)
+    assert _order(ours, "scene:seq-two") == ["extra"]
+
+
+def test_a_scene_whose_sequence_is_missing_brings_it_unless_a_home_is_picked(sides):
+    base, ours, theirs = sides
+    create_entity(theirs, "sequence", "seq-b", {"title": "B", "act_id": "act-1"})
+    _arriving_scene(theirs, "lost", "seq-b")
+    selection = ["entity:scene:lost"]
+
+    brought = plan.plan(base, ours, theirs, selection=selection)
+    assert [d["code"] for d in brought["decisions"]].count("D5") == 1
+    assert [
+        op["id"] for op in brought["ops"] if op["op"] == "create" and op["type"] == "sequence"
+    ] == ["seq-b"]
+
+    chosen = _typed(
+        base,
+        ours,
+        theirs,
+        "entity:scene:lost#D3",
+        "pick",
+        {"container": "seq-discovery", "after": "end"},
+        selection=selection,
+    )
+    assert chosen["ready"] is True and [x for x in chosen["decisions"] if x["code"] == "D5"] == []
+    [create] = [op for op in chosen["ops"] if op["op"] == "create"]
+    assert create["frontmatter"]["sequence_id"] == "seq-discovery"
+    assert [op for op in chosen["ops"] if op["op"] == "create" and op["type"] == "sequence"] == []
+
+
+def test_a_pick_the_target_cannot_honour_is_refused_and_the_default_stands(sides):
+    base, ours, theirs = sides
+    _arriving_scene(theirs)
+
+    for bad in (
+        {"container": "nowhere", "after": "end"},
+        {"container": "seq-discovery", "after": "not-a-scene"},
+        {"container": "act-1"},
+        "oops",
+        None,
+    ):
+        result = _pick(base, ours, theirs, bad)
+        key = "entity:scene:extra#D3"
+        assert key in result["open"] and _decision(result, key)["error"], bad
+        [create] = [op for op in result["ops"] if op["op"] == "create"]
+        assert create["frontmatter"]["sequence_id"] == "seq-discovery", bad
+
+
+def test_an_arriving_sequence_is_asked_which_act_it_goes_in(sides):
+    base, ours, theirs = sides
+    create_entity(theirs, "sequence", "seq-b", {"title": "B", "act_id": "act-1"})
+
+    result = plan.plan(base, ours, theirs, selection=["entity:sequence:seq-b"])
+
+    [d] = [d for d in result["decisions"] if d["code"] == "D3"]
+    assert d["parent"] == "sequence:act-1" and result["open"] == []
+    assert [c["id"] for c in d["choices"]] == ["act-1"]
