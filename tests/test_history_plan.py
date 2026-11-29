@@ -90,7 +90,7 @@ def test_changed_in_theirs_only_is_taken(sides):
             "entity_type": "character",
             "entity_id": "kael",
             "data": {"name": "Kael Renamed"},
-            "summary": "Bring theirs' character name",
+            "summary": "Character “Kael”: take theirs for name",
             "source": "field:character:kael:name",
         }
     ]
@@ -1448,3 +1448,57 @@ def test_an_arriving_sequence_is_asked_which_act_it_goes_in(sides):
     [d] = [d for d in result["decisions"] if d["code"] == "D3"]
     assert d["parent"] == "sequence:act-1" and result["open"] == []
     assert [c["id"] for c in d["choices"]] == ["act-1"]
+
+
+# ─── summaries and messages name things; ids are for the code ───────────────────────────
+
+
+def test_a_summary_names_the_entity_and_the_field_not_their_ids(sides):
+    base, ours, theirs = sides
+    edit_entity(theirs, "character", "kael", {"name": "Kael Renamed"}, "t")
+
+    [op] = plan.plan(base, ours, theirs, selection=["field:character:kael:name"])["ops"]
+
+    assert op["summary"] == "Character “Kael”: take theirs for name"
+
+
+def test_the_role_release_names_the_plot_and_the_scene(sides):
+    base, ours, theirs = sides
+    _scene_with_role(theirs, "rival", "the-resistance", "inciting_incident")
+
+    result = _resolved(
+        base, ours, theirs, "entity:scene:rival#D4", "theirs", selection=["entity:scene:rival"]
+    )
+
+    [release] = [
+        o for o in result["ops"] if o["op"] == "edit" and o["entity_id"] == "central-room-day"
+    ]
+    assert release["summary"].startswith("Take inciting incident in “")
+    assert (
+        "central-room-day" not in release["summary"] and "the-resistance" not in release["summary"]
+    )
+
+
+def test_a_removal_and_a_placement_name_what_they_touch(sides):
+    base, ours, theirs = sides
+    delete_entity(theirs, "scene", "the-core-day", "cut", confirm=True)
+    _arriving_scene(theirs)
+
+    result = plan.plan(
+        base, ours, theirs, selection=["entity:scene:the-core-day", "entity:scene:extra"]
+    )
+
+    summaries = [op["summary"] for op in result["ops"]]
+    assert any(s.startswith("Move scene “") and s.endswith("” to the trash") for s in summaries)
+    assert not any("the-core-day" in s or "seq-discovery" in s for s in summaries)
+
+
+def test_the_order_conflict_message_names_the_sequence(sides):
+    base, ours, theirs = sides
+    reorder(ours, "scene", ["central-room-day", "the-core-day", "central-room-night"], "ours")
+    reorder(theirs, "scene", ["the-core-day", "central-room-night", "central-room-day"], "theirs")
+
+    result = plan.plan(base, ours, theirs, selection=["order:scene:seq-discovery"])
+
+    [d] = [d for d in result["decisions"] if d["code"] == "D7"]
+    assert "seq-discovery" not in d["message"] and "The scenes of “" in d["message"]

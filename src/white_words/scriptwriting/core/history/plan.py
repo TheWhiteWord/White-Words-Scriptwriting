@@ -278,6 +278,11 @@ class _Context:
     def shape(self, side: str, entity_id: str) -> dict:
         return {"base": self.b, "ours": self.o, "theirs": self.t}[side][0].get(entity_id, {})
 
+    def label(self, entity_id: str) -> str:
+        """An entity's name wherever it exists (the target first), else its id."""
+        ours = self.name("ours", entity_id)
+        return ours if ours != entity_id else self.name("theirs", entity_id)
+
     def name(self, side: str, entity_id: str) -> str:
         fields = self.shape(side, entity_id).get("fields", {})
         return fields.get("name") or fields.get("title") or entity_id
@@ -494,8 +499,8 @@ def _order_item(ctx: _Context, key: str) -> dict | None:
         "D7",
         key,
         detail={
-            "message": f"The {entity_type}s of {parent or 'the story'} were reordered on "
-            "both sides.",
+            "message": f"The {entity_type}s of “{_container_label(ctx, parent)}” were "
+            "reordered on both sides.",
             "theirs": theirs,
             "ours": mine,
         },
@@ -609,7 +614,7 @@ def _emit_d1(ctx: _Context, item: dict, choice: str) -> None:
                 entity_type=entity_type,
                 entity_id=entity_id,
                 data=data,
-                summary=f"Combine both {entity_type} {entity_id}",
+                summary=f"Combine both versions of {entity_type} “{ctx.label(entity_id)}”",
             )
         return
     typed = ctx.decision(item["decision"])["value"]
@@ -910,6 +915,11 @@ def _parent_present(ctx: _Context, parent: str) -> bool:
     return parent_id in ctx.o[0] and ctx.o[0][parent_id]["type"] == parent_type
 
 
+def _container_label(ctx: _Context, parent: str) -> str:
+    """The name of what an order key's children belong to, in either state."""
+    return ctx.label(parent) if parent else "the story"
+
+
 def _container_name(ctx: _Context, parent: str) -> str:
     _child_type, parent_id = parent.split(":", 1)
     return ctx.name("theirs", parent_id) if parent_id else "the story"
@@ -948,7 +958,12 @@ def _emit_change(ctx: _Context, item: dict) -> None:
         entity_type=item["type"],
         entity_id=item["id"],
         data={name: value},
-        summary=f"Bring theirs' {item['type']} {name}",
+        summary=f"{item['type'].capitalize().replace('_', ' ')} “{ctx.label(item['id'])}”: "
+        + (
+            f"use your own {name.replace('_', ' ')}"
+            if item["state"] == "conflict" and _choice(ctx, item) == "custom"
+            else f"take theirs for {name.replace('_', ' ')}"
+        ),
     )
     if item["kind"] == "field" and name == "sequence_id":
         old = ctx.o[0].get(item["id"], {}).get("fields", {}).get("sequence_id")
@@ -1005,7 +1020,7 @@ def _emit_shape_edit(ctx: _Context, entity_id: str, entity_type: str) -> None:
         entity_type=entity_type,
         entity_id=entity_id,
         data=fields | sections,
-        summary=f"Bring theirs' {entity_type} {entity_id}",
+        summary=f"Replace {entity_type} “{ctx.label(entity_id)}” with theirs",
     )
 
 
@@ -1155,7 +1170,7 @@ def _emit_release(ctx: _Context, holder: str, plot: str, role: str) -> None:
         entity_type="scene",
         entity_id=holder,
         data={"plot_roles": remaining},
-        summary=f"Release {role} in {plot} from {holder}",
+        summary=f"Take {role.replace('_', ' ')} in “{ctx.label(plot)}” off “{ctx.label(holder)}”",
     )
 
 
@@ -1180,7 +1195,7 @@ def _emit_delete(ctx: _Context, entity_id: str, entity_type: str) -> None:
         op="delete",
         entity_type=entity_type,
         entity_id=entity_id,
-        summary=f"Remove {entity_type} {entity_id}",
+        summary=f"Move {entity_type} “{ctx.label(entity_id)}” to the trash",
     )
     for candidate in _orphans(ctx, entity_id):
         _, choice = ctx.decide(
@@ -1198,7 +1213,8 @@ def _emit_delete(ctx: _Context, entity_id: str, entity_type: str) -> None:
                 op="delete",
                 entity_type=_type_of(ctx, candidate),
                 entity_id=candidate,
-                summary=f"Clean up {candidate}",
+                summary=f"Move {_type_of(ctx, candidate)} “{ctx.label(candidate)}” to the trash "
+                f"(only “{ctx.label(entity_id)}” used it)",
             )
 
 
@@ -1287,7 +1303,7 @@ def _emit_restore(ctx: _Context, entity_id: str, entity_type: str) -> None:
         entity_type=entity_type,
         entity_id=entity_id,
         resolutions=resolutions,
-        summary=f"Restore {entity_id} from the trash",
+        summary=f"Restore {entity_type} “{ctx.label(entity_id)}” from the trash",
     )
 
 
@@ -1341,7 +1357,7 @@ def _settle_orders(ctx: _Context) -> None:
                 op="reorder",
                 entity_type=entity_type,
                 ordered_ids=result,
-                summary=f"Place the arriving {entity_type}(s) in {parent}",
+                summary=f"Place the arriving {entity_type}(s) in “{_container_label(ctx, parent)}”",
             )
 
 
