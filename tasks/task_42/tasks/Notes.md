@@ -1223,5 +1223,41 @@ the script lens, Preview, Apply with a complete merge, Accept on a suggestion, D
 the database afterwards (the typed id and name, the typed sentence, the one inciting
 incident, the restored character, the pending merge parent).
 
+### UI patch 5 — what patch 4 left open
+Closes the gaps patch 4 listed, plus one it did not know about.
+- **D3 is consumed.** Every arriving scene and sequence gets a placement decision. Its
+  default (`proposed`) is the old proposal: after the child that preceded it in the
+  source, else before the one that followed, else the end. `pick` takes
+  `{container, after}` (`after` = `start`, `end` or a sibling id) and puts the child in a
+  container the target already has. The catalogue's `after-predecessor` /
+  `before-successor` options are gone: the proposal already falls back from one to the
+  other, so they were one option. The pick is applied *before* references resolve, so
+  choosing a home the target has spares it the sequence D5 would otherwise bring along.
+  The old "is the container arriving?" test could not be false (a scene registers under
+  its own parent key), so the missing-container case never raised anything; D5's default
+  of bringing the sequence is what actually covers it, and `pick` is the alternative.
+- **Replace is real.** It was `theirs` under another name. Now the old scene goes to the
+  trash through a `delete` op whose summary lists what goes with it (its roles in other
+  plots, its cast), and the incoming scene is put in the old scene's sequence at its
+  position (`placed`/`leaving` bookkeeping, `_take_the_holders_place`). A restore from
+  the trash brings the old scene back.
+- **Replace supersedes a picked placement.** The D3 card then says "takes the place of …"
+  and offers nothing (`decision.superseded`).
+- **Names, not ids,** in operation summaries and in D7's message (`ctx.label`).
+- **The Script view's HTML is escaped** (`screenplay.escape_tokens`, used by
+  `render_html` and by `app/stats.py`). It was the one place a scene's `<` became markup.
+- **Complete merge, said plainly.** Apply now offers "Mark everything in B as handled",
+  disabled with the reason when B is a branch's open draft (the server refuses a parent
+  that is not a saved draft), explains the cherry-pick difference, and names the draft
+  saved first ("Before merge from B"). That draft is made for every merge; "complete"
+  only adds the pending parent that the next Save on the target turns into a real one.
+  The draft's name now reads "<branch> · open draft", as everywhere else.
+
+**Still open, on purpose**
+- A scene that *moves* because its `sequence_id` field is taken from theirs gets no
+  placement decision (only created scenes and sequences do). Replace on a scene that
+  already exists (a `plot_roles` field conflict) trashes the holder but cannot move it.
+- No chat is docked on the merge page; the Ask Hermes contract is under patch 4.
+
 ### Deviations
 ### Issues
