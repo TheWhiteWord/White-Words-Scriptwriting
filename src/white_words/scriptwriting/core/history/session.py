@@ -428,7 +428,7 @@ def _source_name(project_path: Path, session: dict) -> str:
     """The source as a person named it: a draft's label, or a branch's name."""
     source = session["source"]
     if source["kind"] == "branch":
-        return f"{store.get_branch(project_path, source['id'])['name']} (open draft)"
+        return f"{store.get_branch(project_path, source['id'])['name']} · open draft"
     for draft in store.list_branches(project_path)["snapshots"]:
         if draft["id"] == source["id"]:
             return draft["label"]

@@ -882,9 +882,15 @@ def _check_placement(ctx: _Context, entity_type: str, source_id: str, parent: st
             "choices": _containers(ctx, entity_type),
         },
     )
+    decision = ctx.decision(key)
+    holder = ctx.replacing.get(source_id)
+    if holder is not None:
+        # D4 `replace` decides the place: the holder's, whatever was picked here.
+        decision["superseded"] = True
+        decision["message"] = f"“{name}” takes the place of “{ctx.label(holder)}”."
+        return
     if choice != "pick":
         return
-    decision = ctx.decision(key)
     picked = _picked(ctx, entity_type, decision["value"])
     if picked is None:
         ctx.reject(key, "Choose a place that exists in the target.")

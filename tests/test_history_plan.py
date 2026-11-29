@@ -1502,3 +1502,25 @@ def test_the_order_conflict_message_names_the_sequence(sides):
 
     [d] = [d for d in result["decisions"] if d["code"] == "D7"]
     assert "seq-discovery" not in d["message"] and "The scenes of “" in d["message"]
+
+
+def test_a_placement_pick_gives_way_to_replace(sides):
+    """Replace puts the scene where the old one was; the placement card says so."""
+    base, ours, theirs = sides
+    reorder(ours, "scene", ["central-room-night", "central-room-day", "the-core-day"], "ours")
+    _scene_with_role(theirs, "rival", "the-resistance", "inciting_incident")
+    answers = {
+        "entity:scene:rival#D4": {"choice": "replace", "set_by": "user"},
+        "entity:scene:rival#D3": {
+            "choice": "pick",
+            "set_by": "user",
+            "value": {"container": "seq-discovery", "after": "start"},
+        },
+    }
+
+    result = plan.plan(base, ours, theirs, selection=["entity:scene:rival"], decisions=answers)
+
+    placement = _decision(result, "entity:scene:rival#D3")
+    assert placement["superseded"] is True and "takes the place of" in placement["message"]
+    [order] = [op for op in result["ops"] if op["op"] == "reorder"]
+    assert order["ordered_ids"].index("rival") == 1  # the holder was second, not first

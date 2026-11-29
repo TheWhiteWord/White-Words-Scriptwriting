@@ -17,7 +17,7 @@ window.DASH = window.DASH || {};
   };
   const OPTIONAL = { D3: 1, D5: 1, D8: 1 };
   const LABEL = {
-    mine: 'Keep mine', theirs: 'Take theirs', replace: 'Replace the old scene', 'keep-mine': 'Keep mine', 'take-theirs': 'Take theirs',
+    mine: 'Keep mine', theirs: 'Take theirs', replace: 'Replace the old scene', proposed: 'As proposed', pick: 'Choose where…', 'keep-mine': 'Keep mine', 'take-theirs': 'Take theirs',
     'keep-both': 'Keep both', combine: 'Combine field by field', bring: 'Bring it along', drop: 'Leave it out', cancel: 'Skip this change',
     restore: 'Restore it', keep: 'Keep it', delete: 'Delete it',
   };
@@ -64,6 +64,16 @@ window.DASH = window.DASH || {};
       return '<div class="mg-keepboth"><label class="ef-field"><span class="ef-label">New id for theirs</span><input class="ef-input" data-mg="val" data-part="id" data-key="' + key + '" value="' + esc(v.id || d.suggested_id || '') + '"></label>'
         + '<label class="ef-field"><span class="ef-label">' + esc(C.keyLabel(nameKey)) + ' for theirs</span><input class="ef-input" data-mg="val" data-part="field" data-field="' + esc(nameKey) + '" data-key="' + key + '" value="' + esc(shown) + '"></label></div>';
     }
+    if (d.choice === 'pick' && d.code === 'D3') {
+      const v = d.value && typeof d.value === 'object' ? d.value : {};
+      const box = (d.choices || []).find((c) => c.id === v.container) || (d.choices || [])[0] || { id: '', children: [] };
+      return '<div class="mg-keepboth"><label class="ef-field"><span class="ef-label">Goes in</span><select class="cp-pick" data-mg="val" data-part="container" data-key="' + key + '">'
+        + (d.choices || []).map((c) => '<option value="' + esc(c.id) + '"' + (c.id === box.id ? ' selected' : '') + '>' + esc(c.name) + '</option>').join('') + '</select></label>'
+        + '<label class="ef-field"><span class="ef-label">Position</span><select class="cp-pick" data-mg="val" data-part="after" data-key="' + key + '">'
+        + '<option value="start"' + (v.after === 'start' ? ' selected' : '') + '>At the start</option>'
+        + box.children.map((c) => '<option value="' + esc(c.id) + '"' + (v.after === c.id ? ' selected' : '') + '>After “' + esc(c.name) + '”</option>').join('')
+        + '<option value="end"' + (!v.after || v.after === 'end' ? ' selected' : '') + '>At the end</option></select></label></div>';
+    }
     if (d.choice === 'custom' && d.code === 'D7') {
       const list = Array.isArray(d.value) ? d.value : [];
       return '<ol class="mg-order">' + list.map((id, i) => '<li><span>' + esc(nameOf(m, id)) + '</span>'
@@ -79,9 +89,11 @@ window.DASH = window.DASH || {};
       const f = (e) => (e && e.fields && (e.fields.name || e.fields.title)) || (e && e.id) || '';
       return '<div class="cp-vals"><div class="cp-val a"><span class="mg-who">Mine</span>' + esc(f(d.ours)) + '</div><div class="cp-val b"><span class="mg-who">Theirs</span>' + esc(f(d.theirs)) + '</div></div>';
     }
-    if (d.code === 'D4' && d.holder) return '<div class="cp-hint">Currently on “' + esc(d.holder.name) + '”.</div>';
+    if (d.code === 'D4' && d.holder) {
+      return '<div class="cp-hint">Currently on “' + esc(d.holder.name) + '”.'
+        + (d.choice === 'replace' && d.set_by !== 'default' ? ' It goes to the trash (you can restore it) and this scene takes its place in the sequence.' : '') + '</div>';
+    }
     if (d.code === 'D7') return P.orderRow(String(d.item).slice('order:'.length), { a: d.ours, b: d.theirs }, m);
-    if (d.code === 'D3') return '<div class="cp-hint">Placed after the scene that came before it in B when that scene is here, otherwise before the one that followed.</div>';
     if (d.code === 'D9') return '<div class="cp-hint">Deleted ' + (d.deleted_on === 'theirs' ? 'in B' : 'on your side') + ', changed ' + (d.deleted_on === 'theirs' ? 'on your side' : 'in B') + '.</div>';
     return '';
   }
@@ -94,7 +106,7 @@ window.DASH = window.DASH || {};
       : suggested ? '<span class="pj-chip">suggested by Hermes</span>'
         : open ? '<span class="pj-chip changed">needs your choice</span>'
           : mine ? '<span class="pj-chip current">answered</span>' : '<span class="pj-chip">default applies</span>';
-    const options = d.code === 'D3' ? '' : d.options.map((o) => {
+    const options = d.superseded ? '' : d.options.map((o) => {
       const on = (mine || suggested) && d.choice === o;
       return '<button class="mg-opt' + (on ? ' on' : '') + '" data-mg="choose" data-key="' + esc(d.key) + '" data-choice="' + esc(o) + '" aria-pressed="' + on + '">' + esc(optLabel(d, o)) + '</button>';
     }).join('');
@@ -102,7 +114,7 @@ window.DASH = window.DASH || {};
       + '<div class="cp-body"><p class="mg-msg">' + esc(d.message || '') + '</p>' + sidesHtml(d, m)
       + (suggested ? '<div class="mg-suggest">Hermes suggests “' + esc(optLabel(d, d.choice)) + '”. <button class="btn btn-primary" data-mg="accept" data-key="' + esc(d.key) + '">Accept</button></div>' : '')
       + (options ? '<div class="mg-opts" role="group" aria-label="Your choice">' + options + '</div>' : '')
-      + editorHtml(d, m)
+      + (d.superseded ? '' : editorHtml(d, m))
       + (d.error ? '<p class="mg-error" role="alert">' + esc(d.error) + '</p>' : '')
       + '<button class="cp-link mg-ask" data-mg="ask" data-key="' + esc(d.key) + '">Ask Hermes about this</button></div></section>';
   }
@@ -233,7 +245,20 @@ window.DASH = window.DASH || {};
       + previewHtml(m.preview) + '</div>';
   }
 
-  D.merge = { html, decisionHtml, subject };
+  // What Apply asks. "Complete" is a statement about what was left out, and it can only be
+  // made about a saved draft: an open draft keeps changing, so nothing could stay accounted for.
+  function applyDialogHtml(m) {
+    const live = !!(m.session && m.session.source && m.session.source.kind === 'branch');
+    const ops = m.plan.ops.map((o) => '<li>' + esc(o.summary || o.op) + '</li>').join('');
+    return '<ul class="mg-ops">' + ops + '</ul>'
+      + '<p class="cp-hint">Before anything changes, “' + esc(m.target.name) + '” is saved as “Before merge from ' + esc(m.sourceLabel) + '”, so you can go back to it.</p>'
+      + '<label class="pj-check"><input type="checkbox" data-f="complete"' + (live ? ' disabled' : '') + '> Mark everything in ' + esc(m.sourceLabel) + ' as handled</label>'
+      + (live
+        ? '<p class="cp-hint">' + esc(m.sourceLabel) + ' is an open draft, which keeps changing, so it cannot be marked as handled. Save that branch’s draft first, then merge from the saved draft.</p>'
+        : '<p class="cp-hint">Leave this off to take just what you ticked: the rest stays on offer next time. Turn it on if what you did not tick is a decision: it will not be offered again, and the next draft you save here records the merge in the history.</p>');
+  }
+
+  D.merge = { html, decisionHtml, subject, applyDialogHtml };
 
   if (typeof document === 'undefined') return;
 
@@ -306,16 +331,18 @@ window.DASH = window.DASH || {};
       if (choice === 'custom' && d.code === 'D4') return (d.roles || []).find((r) => r !== d.role) || d.roles[0];
       if (choice === 'custom' && d.code === 'D7') return (d.ours || []).concat((d.theirs || []).filter((id) => (d.ours || []).indexOf(id) < 0));
       if (choice === 'keep-both') return { id: d.suggested_id };
+      if (choice === 'pick') {
+        const here = String(d.parent || '').split(':').slice(1).join(':');
+        const box = (d.choices || []).find((c) => c.id === here) || (d.choices || [])[0];
+        return { container: box ? box.id : '', after: 'end' };
+      }
       return undefined;
     };
 
     const dialogApply = () => {
-      const ops = m.plan.ops.map((o) => '<li>' + esc(o.summary || o.op) + '</li>').join('');
       D.efDialog({
         kicker: 'Apply merge', title: 'Apply this merge to “' + m.target.name + '”?', confirm: 'Apply merge',
-        bodyHtml: '<ul class="mg-ops">' + ops + '</ul>'
-          + '<label class="pj-check"><input type="checkbox" data-f="complete"> Complete merge: everything in ' + esc(m.sourceLabel) + ' is accounted for. What I did not tick stays as mine and is not offered again.</label>'
-          + '<p class="cp-hint">A draft is saved first, so this can be undone.</p>',
+        bodyHtml: applyDialogHtml(m),
         onConfirm: async (dlg) => {
           const complete = !!dlg.el.querySelector('[data-f="complete"]').checked;
           dlg.error('');
@@ -381,7 +408,12 @@ window.DASH = window.DASH || {};
       } else if (a === 'kept') { m.showKept = t.checked; draw(); }
       else if (a === 'val') {
         const d = decision(t.dataset.key);
-        if (d.code === 'D1') {
+        if (d.code === 'D3') {
+          const card = t.closest('[data-decision]');
+          const container = card.querySelector('[data-part=container]').value;
+          const after = t.dataset.part === 'container' ? 'end' : card.querySelector('[data-part=after]').value;
+          decide(d.key, 'pick', { container, after });
+        } else if (d.code === 'D1') {
           const cur = d.value && typeof d.value === 'object' ? d.value : {};
           const next = { id: cur.id || d.suggested_id, fields: Object.assign({}, cur.fields) };
           if (t.dataset.part === 'id') next.id = t.value.trim(); else next.fields[t.dataset.field] = t.value;
