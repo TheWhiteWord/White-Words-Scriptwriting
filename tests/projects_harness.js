@@ -118,6 +118,31 @@ complete.picked_from = [{ branch: 'main', source: { kind: 'snapshot', id: 'd3' }
 check('a pick already drawn as a pending merge is not drawn twice', G.layout(complete).edges.filter((e) => e.kind === 'pick').length === 0);
 check('a pick is one edge however often it was applied, and one from a missing draft is dropped', gp.edges.filter((e) => e.kind === 'pick').length === 1);
 
+const anchored = history();
+anchored.picked_from = [{ branch: 'main', draft: 'd1', source: { kind: 'snapshot', id: 'd3' } }];
+const ga = G.layout(anchored);
+const anchorEdge = ga.edges.find((e) => e.kind === 'pick');
+check('a pick runs into the draft the merge landed in, not the tip', ga.edges.filter((e) => e.kind === 'pick').length === 1 && anchorEdge.from.id === 'd3' && anchorEdge.to.id === 'd1');
+const twoPicks = history();
+twoPicks.picked_from = [{ branch: 'main', draft: 'd1', source: { kind: 'snapshot', id: 'd3' } }, { branch: 'main', draft: 'd2', source: { kind: 'snapshot', id: 'd3' } }];
+check('two picks from one source into two different drafts both draw', G.layout(twoPicks).edges.filter((e) => e.kind === 'pick').length === 2);
+const lostAnchor = history();
+lostAnchor.picked_from = [{ branch: 'main', draft: 'nope', source: { kind: 'snapshot', id: 'd3' } }];
+const fallback = G.layout(lostAnchor).edges.find((e) => e.kind === 'pick');
+check('a pick whose landing draft is not in the graph falls back to the tip', !!fallback && fallback.to.id === 'main');
+const openPick = history();
+openPick.picked_from = [{ branch: 'main', draft: 'd2', source: { kind: 'branch', id: 'alt' } }];
+const op = G.layout(openPick).edges.find((e) => e.kind === 'pick');
+check('a pick from an open draft starts at that branch\'s tip', !!op && op.from.kind === 'tip' && op.from.id === 'alt' && op.to.id === 'd2');
+const savedPick = history();
+savedPick.picked_from = [{ branch: 'main', draft: 'd2', source: { kind: 'branch', id: 'alt' }, from: 'd3' }];
+const sp = G.layout(savedPick).edges.find((e) => e.kind === 'pick');
+check('a pick from a branch that saved starts at the draft it saved', !!sp && sp.from.kind === 'draft' && sp.from.id === 'd3' && sp.to.id === 'd2');
+const lostSource = history();
+lostSource.picked_from = [{ branch: 'main', draft: 'd2', source: { kind: 'branch', id: 'alt' }, from: 'nope' }];
+const ls = G.layout(lostSource).edges.find((e) => e.kind === 'pick');
+check('a source draft that is not in the graph falls back to that branch\'s tip', !!ls && ls.from.kind === 'tip' && ls.from.id === 'alt');
+
 const orphan = history();
 orphan.snapshots[0].branch_id = 'deleted-branch';
 check('a draft on a deleted branch lands on a lane that reaches it', Number.isFinite(G.layout(orphan).nodes.find((n) => n.id === 'd1').y));
@@ -301,8 +326,12 @@ check('Replace says nothing about the trash until it is chosen', !/goes to the t
 const applyM = (source) => mm({ items: [], ops: [{ summary: 'Take inciting incident in “The humbug” off “The audience”' }, { summary: 'Bring scene “The tornado watch”' }] }, { session: { source } });
 check('the apply dialog lists what will change by name', (() => { const h = Mg.applyDialogHtml(applyM({ kind: 'snapshot', id: 'd' })); return /<li>Take inciting incident in “The humbug” off “The audience”<\/li>/.test(h) && /<li>Bring scene “The tornado watch”<\/li>/.test(h); })());
 check('the apply dialog says a draft of the target is saved first, by name', /“main” is saved as “Before merge from Experiment 1”/.test(Mg.applyDialogHtml(applyM({ kind: 'snapshot', id: 'd' }))));
-check('from a saved draft the handled-checkbox is available and explained', (() => { const h = Mg.applyDialogHtml(applyM({ kind: 'snapshot', id: 'd' })); return /data-f="complete"> Mark everything in Experiment 1 as handled/.test(h) && !/data-f="complete" disabled/.test(h) && /Leave this off to take just what you ticked/.test(h) && /records the merge in the history/.test(h); })());
-check('from an open draft the checkbox is off, and the dialog says how to get there', (() => { const h = Mg.applyDialogHtml(applyM({ kind: 'branch', id: 'alt' })); return /data-f="complete" disabled/.test(h) && /open draft, which keeps changing/.test(h) && /Save that branch’s draft first/.test(h); })());
+check('the apply dialog asks nothing about completeness', (() => { const h = Mg.applyDialogHtml(applyM({ kind: 'snapshot', id: 'd' })); return !/data-f="complete"/.test(h) && !/as handled/.test(h) && !/pj-check/.test(h); })());
+const twoTakes = [fieldItem('field:character:k:one_sentence', 'take'), fieldItem('field:character:k:goals_short', 'take')];
+const applyTwo = (selected) => mm({ items: twoTakes, ops: [{ summary: 'Take one sentence off “Kael”' }] }, { session: { source: { kind: 'snapshot', id: 'd' } }, selected });
+check('the apply dialog says a merge that ticked everything is recorded', (() => { const h = Mg.applyDialogHtml(applyTwo(new Set(twoTakes.map((it) => it.key)))); return /records this merge/.test(h) && /second parent/.test(h) && !/stays on offer/.test(h); })());
+check('the apply dialog says a merge that leaves an item behind is not recorded', (() => { const h = Mg.applyDialogHtml(applyTwo(new Set(['field:character:k:one_sentence']))); return /stays on offer next time/.test(h) && !/records this merge/.test(h); })());
+check('the apply dialog says an open draft cannot be recorded however much is ticked', (() => { const h = Mg.applyDialogHtml(applyTwo(new Set(twoTakes.map((it) => it.key)))); const open = Mg.applyDialogHtml(mm({ items: twoTakes }, { session: { source: { kind: 'branch', id: 'alt' } }, selected: new Set(twoTakes.map((it) => it.key)) })); return /records this merge/.test(h) && /open draft, which keeps changing/.test(open) && !/records this merge/.test(open); })());
 check('the apply dialog escapes the names it prints', !/<img/.test(Mg.applyDialogHtml(mm({ ops: [{ summary: '<img src=x>' }] }, { sourceLabel: '<img src=y>', session: { source: { kind: 'snapshot' } } }))));
 check('an optional decision does not claim to need a choice', !/needs your choice/.test(Mg.decisionHtml(dec('D5', { options: ['bring', 'drop', 'cancel'], choice: 'bring' }), mm())));
 check('a suggestion from Hermes is labelled and can be accepted', (() => { const h = Mg.decisionHtml(dec('D2', { set_by: 'agent-suggested', choice: 'theirs', ours: 'a', theirs: 'b' }), mm()); return /suggested by Hermes/.test(h) && /data-mg="accept"/.test(h); })());
@@ -345,8 +374,8 @@ check('a scene that only changed on your side cannot be ticked', /data-id="s2" d
 check('a clean preview says how many operations', /Preview is clean: 3 operations/.test(Mg.html(mm({ items }, { preview: { status: 'clean', plan: { ops: [1, 2, 3] } } }))));
 check('a refused preview lists what the validators said', (() => { const h = Mg.html(mm({ items }, { preview: { status: 'refused', message: 'The dry run refused this merge.', failures: [{ message: 'role is not valid' }] } })); return /role="alert"/.test(h) && /role is not valid/.test(h); })());
 check('a blocked preview says why', /still unanswered/.test(Mg.html(mm({ items }, { preview: { status: 'blocked', message: 'Two decisions are still unanswered.' } }))));
-check('after applying, the page says what happened and how to go back', (() => { const h = Mg.html(mm({ items, ops: [] }, { result: { complete: true, ops_applied: 11 } })); return /Merge applied/.test(h) && /11 changes brought from Experiment 1/.test(h) && /complete merge/.test(h) && /href="#\/"/.test(h); })());
-check('an incomplete merge says what is still offered', /still offered next time/.test(Mg.html(mm({ items }, { result: { complete: false, ops_applied: 1 } }))));
+check('after applying, the page says what happened and how to go back', (() => { const h = Mg.html(mm({ items, ops: [] }, { result: { parents: ['d3'], ops_applied: 11 } })); return /Merge applied/.test(h) && /11 changes brought from Experiment 1/.test(h) && /complete merge/.test(h) && /will record this merge in its history/.test(h) && /href="#\/"/.test(h); })());
+check('a merge that recorded no parent says what is still offered', /still offered next time/.test(Mg.html(mm({ items }, { result: { ops_applied: 1, parents: null } }))));
 check('the merge page has no inline handlers and escapes names', (() => { const h = Mg.html(mm({ items: [{ key: 'entity:scene:s1', kind: 'entity', type: 'scene', id: 's1', state: 'take' }] }, { selected: new Set() })); return !/\bon[a-z]+\s*=\s*["']/.test(h.replace(/data-[a-z]+="[^"]*"/g, '')) && !/<i>farm/.test(h) && /The &lt;i&gt;farm&lt;\/i&gt;/.test(h); })());
 check('the compare page offers a merge only when A is a branch\'s open draft', (() => { const base = { projectName: 'Oz', a: 'branch:alt', b: 'snapshot:d1', hist: history(), labels: { a: 'x', b: 'y' }, names: {}, tab: 'entities', showSame: false, diff: { entities: { s1: { id: 's1', type: 'scene', status: 'changed', fields: { status: { a: 1, b: 2 } }, sections: {} } }, order: {}, script: [] } }; return /Merge B into alt…/.test(Cp.html(base)) && !/data-cp="merge"/.test(Cp.html(Object.assign({}, base, { a: 'snapshot:d1', b: 'branch:alt' }))) && /choose that branch/.test(Cp.html(Object.assign({}, base, { a: 'snapshot:d1', b: 'branch:alt' }))); })());
 check('a closed merge says so instead of offering ticks', (() => { const h = Mg.html(mm({ items }, { session: { status: 'discarded' } })); return /This merge is closed/.test(h) && /without applying anything/.test(h) && !/data-mg="tick"/.test(h); })());

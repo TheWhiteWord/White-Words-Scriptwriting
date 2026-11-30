@@ -320,7 +320,7 @@ def make_router(config, app):
 
     @router.post("/api/projects/{slug}/history/merges/{session_id}/apply")
     def apply_merge(slug: str, session_id: str, body: dict | None = None):
-        """Apply the plan. `complete: true` declares §7.9's whole merge."""
+        """Apply the plan. Whether the merge records its source is read off the selection."""
         from white_words.scriptwriting.core.history import session
 
         body = body or {}
@@ -329,7 +329,7 @@ def make_router(config, app):
             return refused
 
         def go(project):
-            result = session.apply(project, session_id, complete=bool(body.get("complete")))
+            result = session.apply(project, session_id)
             if result.get("status") == "applied":
                 return result
             return _refusal(result)

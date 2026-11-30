@@ -76,12 +76,18 @@ window.DASH = window.DASH || {};
     });
     // A merge declared complete but not yet saved is a pending edge already.
     const seen = new Set();
-    branches.forEach((b) => (b.pending_merge_parents || []).forEach((p) => seen.add('s:' + p + '>' + b.id)));
+    branches.forEach((b) => (b.pending_merge_parents || []).forEach((p) => seen.add('s:' + p + '>' + 't:' + b.id)));
     (summary.picked_from || []).forEach((p) => {
       const src = p.source || {};
-      const from = src.kind === 'branch' ? 't:' + src.id : 's:' + src.id;
-      const key = from + '>' + p.branch;
-      if (!seen.has(key)) { seen.add(key); add(from, 't:' + p.branch, 'pick'); }
+      // A branch source has no node of its own: its tip stands for the open draft, and
+      // the draft it saved since (`p.from`) is where the taken work ended up.
+      const fromDraft = p.from && nodes['s:' + p.from] ? 's:' + p.from : null;
+      const from = fromDraft || (src.kind === 'branch' ? 't:' + src.id : 's:' + src.id);
+      // Into the draft the merge landed in, not the tip: a merge that took part of a
+      // source stays visible after a later merge took the rest (§7.9).
+      const to = p.draft && nodes['s:' + p.draft] ? 's:' + p.draft : 't:' + p.branch;
+      const key = from + '>' + to;
+      if (!seen.has(key)) { seen.add(key); add(from, to, 'pick'); }
     });
 
     const all = Object.keys(nodes).map((k) => nodes[k]);

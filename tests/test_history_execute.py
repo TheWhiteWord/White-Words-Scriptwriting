@@ -6,8 +6,9 @@ true if the target's state says so.
 
 Three things are pinned that no other test covers: the op order is the plan's (a
 release before the create that needs the role), a refused op leaves the target
-byte-for-byte unchanged, and a complete merge becomes a second parent at the next save
-while a cherry-pick leaves no parent at all.
+byte-for-byte unchanged, and a `parent_source` becomes a second parent at the next save
+while a merge that passes none leaves no parent at all. Which merges pass one is
+`session`'s decision (its tests pin that); here it is an argument.
 """
 
 import pytest
@@ -375,8 +376,8 @@ def _source_draft(base):
     return source
 
 
-def test_a_complete_merge_records_the_source_and_the_next_save_makes_it_a_parent(sides):
-    """§7.9: only a complete merge records a parent, and the save writes the row."""
+def test_a_parent_source_is_recorded_and_the_next_save_makes_it_a_parent(sides):
+    """§7.9: a merge that accounts for its source records it, and the save writes the row."""
     base, _ours, _theirs = sides
     source = _source_draft(base)
     planned = plan.plan(base, base, base, selection=[])
@@ -392,7 +393,7 @@ def test_a_complete_merge_records_the_source_and_the_next_save_makes_it_a_parent
     assert saved["parents"] == [result["baseline"]["id"], source]
 
 
-def test_a_cherry_pick_records_no_parent(sides):
+def test_without_a_parent_source_no_parent_is_recorded(sides):
     """§7.9's default: unselected changes are offered again next time."""
     base, _ours, _theirs = sides
     source = _source_draft(base)

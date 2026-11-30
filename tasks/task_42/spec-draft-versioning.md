@@ -86,8 +86,11 @@ snapshots(id TEXT PK, branch_id TEXT, seq INTEGER, label TEXT, note TEXT,
 snapshot_parents(snapshot_id TEXT, parent_id TEXT, ord INTEGER, PK(snapshot_id, parent_id))
 merge_sessions(id TEXT PK, target_branch_id TEXT, source_ref JSON, base_snapshot_id TEXT,
                target_fingerprint TEXT, selection JSON, decisions JSON,
-               status TEXT, created_at TEXT, updated_at TEXT)
+               status TEXT, created_at TEXT, updated_at TEXT,
+               baseline_snapshot_id TEXT, source_snapshot_id TEXT)
 ```
+
+- `merge_sessions.base_snapshot_id` is the merge base. `baseline_snapshot_id` is the target's own draft *when the merge applied* and `source_snapshot_id` the draft the work came from — both null until it applies, and the source one null as well while the source is a branch's open draft. They are the two ends of the "picked from" edge (§7.9).
 
 - Snapshot ids are generated like draft ids (`new_draft_id` style, unused-id check) with a distinct prefix.
 - `branches.base_snapshot_id` is the branch's latest frozen snapshot: the head is "that plus whatever was done since".
@@ -161,7 +164,7 @@ Per scene: the composed text (heading from `int_ext`, `location`, `place`, `time
 
 A merge brings changes from a **source** (any snapshot, or another branch's head) into the **target** (a branch's head). The target is always a head: frozen drafts are never merge targets. The engine runs on files, so the target need not be the branch loaded in `story.db` (§7.8).
 
-Three states: **base** (merge base), **ours** (target head), **theirs** (source). The merge base is the most recent common ancestor of the target branch's `base_snapshot` and the source snapshot, found in the snapshot graph. If several equally recent ancestors exist (criss-cross merges), the engine takes the most recent and marks the session `imprecise_base` so the UI says so. Without a base we could not tell "added there" from "deleted here"; the graph guarantees one exists because all branches descend from the project's first snapshot.
+Three states: **base** (merge base), **ours** (target head), **theirs** (source). The merge base is the most recent common ancestor of the target branch's `base_snapshot` and the source snapshot, found in the snapshot graph. Candidates that another candidate descends from are dropped first (a draft is never nearer than its own descendant), so a declared merge's source wins over the parent it absorbed; the survivors are ranked by distance. If several equally near ancestors remain (criss-cross merges), the engine takes the most recent and marks the session `imprecise_base` so the UI says so. Without a base we could not tell "added there" from "deleted here"; the graph guarantees one exists because all branches descend from the project's first snapshot.
 
 ### 7.2 Items and selection
 
@@ -224,10 +227,16 @@ The executor always works on a database file. Target = current branch → the li
 
 ### 7.9 What a merge records (decision needing review, §14-A)
 
-Git records the source as a parent only for whole merges, because a recorded parent means "everything in it is already accounted for". A cherry-pick records none. This design needs the same distinction, or a partial merge would make the skipped changes disappear from every future merge.
+Git records the source as a parent only for whole merges, because a recorded parent means "everything in it is already accounted for". A cherry-pick records none. This design needs the same distinction, or a partial merge would make the skipped changes disappear from every future merge: `plan.py` turns an item the source changed and the selection left out into `keep, deleted_here` once the base moves, which is an invisible rejection or a D9 about a deletion nobody made.
 
-- **Cherry-pick** (default): only the selected items are applied; no second parent; the graph draws a dashed "picked from" edge (informational). Unselected changes are offered again next time.
-- **Complete merge**: the user declares "everything in the source is now accounted for; unselected items stay as mine". Only then is the source recorded in `branches.pending_merge_parents`, and the next *Save draft* writes it as a second `snapshot_parents` row, so the graph draws the join and later merges use the better base.
+The distinction is **derived, never asked**. A merge records the source as a parent when its selection covers **every item that can be ticked** — every plan item whose `state` is `take` or `conflict`, the same predicate the merge page offers (`selectable`) — and that source is a saved draft.
+
+- **Work in the source is left behind** (an item it changed is not selected, or the source is a branch's open draft, which no draft accounts for): no second parent; the graph draws a dashed "picked from" edge (informational), truthfully meaning "there is work on that branch you have not taken". Those changes are offered again next time. Both ends of the edge name a draft and neither follows a branch's tip, so the edge stays where the merge happened however much either branch saves afterwards:
+  - it runs **into the draft the merge landed in** — the first draft the target saved after applying — so a later merge that takes the rest leaves the earlier, partial one visible;
+  - it starts **from the source's own draft**: the draft the merge took from when that was a saved draft, otherwise the first draft the source branch saved after the merge — the save that first froze the work — and the branch's tip while nothing has been saved.
+
+  Both are recorded on the session when it applies (`baseline_snapshot_id`, `source_snapshot_id`); the source one is null while the source is an open draft, and the graph then resolves the tail from the branch's saves.
+- **Everything is covered**: `store.record_pending_parent` records the source, the next *Save draft* on the target writes it as a second `snapshot_parents` row, the graph draws the join, and a later merge uses the better base — `merge_base(target draft, source) is source`, `imprecise` false.
 
 ## 8. Restore guard (prerequisite, own commit)
 
@@ -290,7 +299,7 @@ Modules (both added to `TOOL_MODULES`):
 ## 12. UI (outline; mock-up after approval)
 
 - **Landing page**: a simple project list, each row showing the current draft and a "changes since" hint; expanding a row shows its branches; expanding further shows the graph.
-- **Graph**: lanes with nodes (drafts) and lines (parents), solid for parents, dashed for "picked from", a dashed tip node per branch labelled "in progress". Drawn without a library.
+- **Graph**: lanes with nodes (drafts) and lines (parents), solid for parents, dashed for "picked from" — drawn from the source's draft (or its tip while unsaved) into the draft the merge landed in, §7.9 — a dashed tip node per branch labelled "in progress". Drawn without a library.
 - **Workspace**: pick two drafts → diff in an entity view and a script view; select; the decisions appear as a form; the plan and its dry-run verdict are always visible; the chat panel docks on the right, as in the current project view, scoped to the project and aware of the open decision.
 - **Principle**: not overwhelming, expandable, intuitive. The whole feature works with no agent.
 
@@ -317,7 +326,7 @@ Unrelated cleanup noticed in a file we edit: `app/mcp_server.py` writes `/tmp/dr
 
 ## 14. Risks and decisions for review
 
-**A. Partial merges and parentage (§7.9).** Cherry-pick records no parent; only an explicit "complete merge" does. Confirm this default.
+**A. Partial merges and parentage (§7.9).** The distinction stays — a parent means "everything in it is accounted for" — but it is no longer a question put to the user: a merge records its source when the selection covers every tickable item, and records none otherwise. Confirm this reading.
 **B. Restore behaviour for the agent (§8).** `story_admin` restore would refuse a restore that creates a second singular role or a duplicate order, naming the fix, instead of silently writing it. Confirm.
 **C. Reading drafts uses a scratch copy (§4.3).** Cheap for text data, but it is a copy per open view; revises the earlier idea of a "write-blocked connection" because every read function takes a project path (F10).
 **D. Executor order (§7.7).** `sorted_ops` cannot be reused for merges; the drafts flow is untouched.
@@ -335,7 +344,7 @@ Unrelated cleanup noticed in a file we edit: `app/mcp_server.py` writes `/tmp/dr
 - Snapshot save/branch/switch/delete: immutability, fingerprint guard, re-parenting on delete, reachability on branch delete, schema-version refusal, `.partial` crash safety.
 - Diff: field, list-element, section, order, script; trash ignored.
 - Merge table (§7.3) per row; D1–D8 each with the accepted and refused paths; Replace with beats; Theirs-swap ordering; restore guard; stale-plan refusal; dry run maps failures to decisions.
-- Cherry-pick vs complete merge parentage, and a later merge's base.
+- Parentage (§7.9): a full selection records the source as a parent, one item left unticked records none, a branch's open draft never records one and is not refused — and the base a later merge gets is the source itself, with `imprecise` false after a complete merge and true only on a criss-cross history. Both ends of the "picked from" edge name a draft: the landing draft keeps a partial merge visible after a later one takes the rest, and the tail stays on the source draft the work came from — the save that first froze it — through any number of later saves on either branch.
 - Agent tools: schema size within the §F17 budget; `suggest` never applies; approval gate.
 
 ## Appendix — code practice (applies to every task)

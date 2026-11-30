@@ -604,6 +604,34 @@ def test_the_manifest_is_its_own_file_with_its_own_version(project):
     assert store.history_path(project).name == "history.db"
 
 
+def test_a_manifest_written_before_the_landing_draft_is_upgraded(project):
+    """A pick names both of its drafts, which the first manifests did not record.
+
+    Both columns are nullable, so a session recorded before them keeps reading: its
+    drafts are unknown and the graph falls back to the branch's own latest save.
+    """
+    raw = sqlite3.connect(str(store.history_path(project)))
+    try:
+        raw.execute("ALTER TABLE merge_sessions DROP COLUMN baseline_snapshot_id")
+        raw.execute("ALTER TABLE merge_sessions DROP COLUMN source_snapshot_id")
+        raw.execute("PRAGMA user_version = 1")
+        raw.commit()
+    finally:
+        raw.close()
+
+    store.connect(project).close()  # opening a step-behind manifest upgrades it
+
+    conn = sqlite3.connect(str(store.history_path(project)))
+    try:
+        columns = [r[1] for r in conn.execute("PRAGMA table_info(merge_sessions)")]
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+    finally:
+        conn.close()
+    assert {"baseline_snapshot_id", "source_snapshot_id"} <= set(columns)
+    assert version == store.LATEST > store.BASELINE
+    assert store.LATEST == 2
+
+
 def test_exactly_one_branch_can_be_current(project):
     """The partial unique index is the rule, not a convention."""
     conn = sqlite3.connect(str(store.history_path(project)))

@@ -78,12 +78,22 @@ CREATE TABLE IF NOT EXISTS merge_sessions (
     decisions          JSON,
     status             TEXT NOT NULL DEFAULT 'open',
     created_at         TEXT NOT NULL,
-    updated_at         TEXT NOT NULL
+    updated_at         TEXT NOT NULL,
+    baseline_snapshot_id TEXT,
+    source_snapshot_id   TEXT
 );
 """
 
 BASELINE = 1
-MIGRATIONS: list = []
+
+
+def _merge_edges(conn: sqlite3.Connection) -> None:
+    """Record both ends of a merge's edge: the drafts it landed on and took from (§7.9)."""
+    conn.execute("ALTER TABLE merge_sessions ADD COLUMN baseline_snapshot_id TEXT")
+    conn.execute("ALTER TABLE merge_sessions ADD COLUMN source_snapshot_id TEXT")
+
+
+MIGRATIONS: list = [_merge_edges]
 LATEST = BASELINE + len(MIGRATIONS)
 
 # A draft's file is frozen: a write attempt fails loudly instead of silently

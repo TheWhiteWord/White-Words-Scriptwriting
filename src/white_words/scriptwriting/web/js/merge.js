@@ -217,9 +217,13 @@ window.DASH = window.DASH || {};
         + '<p>It was ' + esc(m.session.status) + (m.session.status === 'applied' ? ' and its changes are in ' + esc(m.target.name) + '.' : ' without applying anything.') + ' Start a new merge from Compare to bring changes across.</p></div>';
     }
     if (m.result) {
+      // The server records the source as a parent only when nothing brought was left
+      // behind, and says so with the `parents` list; that, not a client flag, is what
+      // the result screen describes.
+      const recorded = Array.isArray(m.result.parents) && m.result.parents.length > 0;
       return '<div class="pj-inner dr"><header class="dr-head"><h1>Merge applied</h1><span class="pj-chip st-added">into ' + esc(m.target.name) + '</span></header>'
-        + '<p>' + esc(plural(m.result.ops_applied != null ? m.result.ops_applied : (m.plan.ops || []).length, 'change')) + ' brought from ' + esc(m.sourceLabel) + (m.result.complete ? ', recorded as a complete merge.' : '.') + '</p>'
-        + '<p class="cp-hint">' + (m.result.complete ? 'The next draft you save on ' + esc(m.target.name) + ' will record this merge in its history.' : 'What you left out is still offered next time.') + '</p>'
+        + '<p>' + esc(plural(m.result.ops_applied != null ? m.result.ops_applied : (m.plan.ops || []).length, 'change')) + ' brought from ' + esc(m.sourceLabel) + (recorded ? ', recorded as a complete merge.' : '.') + '</p>'
+        + '<p class="cp-hint">' + (recorded ? 'The next draft you save on ' + esc(m.target.name) + ' will record this merge in its history.' : 'What you left out is still offered next time.') + '</p>'
         + '<div class="mg-bar"><a class="btn btn-primary" href="#/" data-mg="done">Back to drafts</a></div></div>';
     }
     const plan = m.plan;
@@ -245,17 +249,21 @@ window.DASH = window.DASH || {};
       + previewHtml(m.preview) + '</div>';
   }
 
-  // What Apply asks. "Complete" is a statement about what was left out, and it can only be
-  // made about a saved draft: an open draft keeps changing, so nothing could stay accounted for.
+  // What Apply asks. Nothing here declares a merge complete: the server derives that from
+  // the selection, and so does this sentence — the same predicate, plus "a parent needs a
+  // saved draft", so the dialog never promises a parent the server will not record.
   function applyDialogHtml(m) {
-    const live = !!(m.session && m.session.source && m.session.source.kind === 'branch');
     const ops = m.plan.ops.map((o) => '<li>' + esc(o.summary || o.op) + '</li>').join('');
+    const saved = !!(m.session && m.session.source && m.session.source.kind === 'snapshot');
+    const whole = saved && m.plan.items.filter(selectable).every((it) => m.selected.has(it.key));
     return '<ul class="mg-ops">' + ops + '</ul>'
       + '<p class="cp-hint">Before anything changes, “' + esc(m.target.name) + '” is saved as “Before merge from ' + esc(m.sourceLabel) + '”, so you can go back to it.</p>'
-      + '<label class="pj-check"><input type="checkbox" data-f="complete"' + (live ? ' disabled' : '') + '> Mark everything in ' + esc(m.sourceLabel) + ' as handled</label>'
-      + (live
-        ? '<p class="cp-hint">' + esc(m.sourceLabel) + ' is an open draft, which keeps changing, so it cannot be marked as handled. Save that branch’s draft first, then merge from the saved draft.</p>'
-        : '<p class="cp-hint">Leave this off to take just what you ticked: the rest stays on offer next time. Turn it on if what you did not tick is a decision: it will not be offered again, and the next draft you save here records the merge in the history.</p>');
+      + '<p class="cp-hint">' + (whole
+        ? 'Everything in ' + esc(m.sourceLabel) + ' you could tick is ticked, so ' + esc(m.target.name) + ' records this merge: the next draft you save there gets it as a second parent.'
+        : saved
+          ? 'What you did not tick stays on offer next time, and ' + esc(m.target.name) + ' does not record this as a whole merge.'
+          : esc(m.sourceLabel) + ' is an open draft, which keeps changing, so nothing can be recorded as handled: what you did not tick stays on offer next time.')
+      + '</p>';
   }
 
   D.merge = { html, decisionHtml, subject, applyDialogHtml };
@@ -344,11 +352,10 @@ window.DASH = window.DASH || {};
         kicker: 'Apply merge', title: 'Apply this merge to “' + m.target.name + '”?', confirm: 'Apply merge',
         bodyHtml: applyDialogHtml(m),
         onConfirm: async (dlg) => {
-          const complete = !!dlg.el.querySelector('[data-f="complete"]').checked;
           dlg.error('');
           dlg.busy(true);
           try {
-            m.result = Object.assign({ complete }, await D.historyApi(slug, 'POST', base + '/apply', { confirm: true, complete }));
+            m.result = await D.historyApi(slug, 'POST', base + '/apply', { confirm: true });
             dlg.close();
             draw();
           } catch (e) {

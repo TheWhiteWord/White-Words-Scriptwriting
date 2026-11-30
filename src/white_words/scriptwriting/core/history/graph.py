@@ -18,8 +18,12 @@ from pathlib import Path
 from . import diff, fingerprint, store, view
 
 # §7.9's cherry-pick records no parent, and a "picked from" edge is in the session
-# rows instead: an applied session's source is what the dashed edge points at.
-_PICKED = "SELECT target_branch_id, source_ref FROM merge_sessions WHERE status='applied'"
+# rows instead: an applied session's source is what the dashed edge points at, and the
+# draft it landed in is what the edge points from.
+_PICKED = (
+    "SELECT target_branch_id, source_ref, baseline_snapshot_id, source_snapshot_id "
+    "FROM merge_sessions WHERE status='applied'"
+)
 
 
 def summary(project_path: Path) -> dict:
@@ -71,15 +75,57 @@ def _tip(project_path: Path, branch: dict, saved: list[dict]) -> dict:
 def _picked_from(project_path: Path, listed: dict) -> list[dict]:
     """Applied cherry-picks: the dashed "picked from" edges (§7.9).
 
-    A complete merge is an applied session too, but its source is a parent of the draft
-    the branch saved next, so the graph already draws it as a solid edge; listing it here
-    would draw the same merge twice.
+    Both ends name a draft, and neither follows a branch's tip. The head of the edge is
+    the draft the branch saved after the merge — a later merge that takes the rest is a
+    parent of its own draft, so it does not erase this one. The tail is the draft the
+    work came from: the source draft itself, or, when the source was a branch's open
+    draft, the first draft that branch saved afterwards. A merge's edge therefore stays
+    where the merge happened, however much either branch saves later.
+
+    The edge is dropped when the draft it points into carries the source as a parent:
+    the solid join already says it. A pending parent (a merge declared whole, not yet
+    saved) draws its own dashed edge to the tip, and the client drops one of the two
+    when they name the same pair.
     """
     import json
     import sqlite3
 
     parents = {s["id"]: s["parents"] for s in listed["snapshots"]}
+    known = set(parents)
     base = {b["id"]: b["base_snapshot_id"] for b in listed["branches"]}
+    by_branch: dict[str, list[dict]] = {}
+    for draft in listed["snapshots"]:
+        by_branch.setdefault(draft["branch_id"], []).append(draft)
+
+    def first_save_after(branch: str, draft_id: str | None) -> str | None:
+        """The branch's first draft saved after `draft_id`, or None when there is none.
+
+        `draft_id` can belong to another line: a branch starts from a draft of the branch
+        it was made from, and until it saves, every draft of its own comes after that one.
+        An id no longer in the manifest is unknown, and the caller decides what to draw.
+        """
+        own = sorted(by_branch.get(branch, ()), key=lambda d: d["seq"])
+        seq = {d["id"]: d["seq"] for d in own}
+        if draft_id in seq:
+            return next((d["id"] for d in own if d["seq"] > seq[draft_id]), None)
+        if draft_id in known:
+            return own[0]["id"] if own else None
+        return None
+
+    def taken_from(source: dict, stored: str | None) -> str | None:
+        """The draft a merge's work came from, or None for a branch's open draft.
+
+        A snapshot source is that draft. A branch source records the draft it was at
+        when the merge applied, if that draft was the whole of what it had; otherwise
+        the work only reached a draft at that branch's next save, and the edge follows
+        it there. A row with neither (recorded before this was kept) falls back to the
+        same next-save rule, and to the branch's tip while nothing has been saved.
+        """
+        if stored:
+            return stored
+        if source.get("kind") != "branch":
+            return source.get("id")
+        return first_save_after(source["id"], source.get("base_snapshot_id"))
 
     conn = sqlite3.connect(f"file:{store.history_path(project_path)}?mode=ro", uri=True)
     try:
@@ -90,13 +136,22 @@ def _picked_from(project_path: Path, listed: dict) -> list[dict]:
         conn.close()
 
     picks = []
-    for branch, source_ref in rows:
+    for branch, source_ref, baseline, stored_source in rows:
         source = json.loads(source_ref)
-        merged = source.get("kind") == "snapshot" and source.get("id") in _lineage(
-            base.get(branch), parents
+        anchor = first_save_after(branch, baseline) or base.get(branch)
+        if source.get("kind") == "snapshot":
+            if source.get("id") in (parents.get(anchor) or ()):
+                continue
+            if baseline is None and source.get("id") in _lineage(base.get(branch), parents):
+                continue  # recorded before the landing draft was kept: the lineage is all we know
+        picks.append(
+            {
+                "branch": branch,
+                "draft": anchor,
+                "source": source,
+                "from": taken_from(source, stored_source),
+            }
         )
-        if not merged:
-            picks.append({"branch": branch, "source": source})
     return picks
 
 

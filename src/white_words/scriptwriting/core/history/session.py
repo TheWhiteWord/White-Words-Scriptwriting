@@ -62,9 +62,14 @@ __all__ = [
 
 OPEN, APPLIED, DISCARDED = "open", "applied", "discarded"
 
+# §7.9: an item a caller can tick, which is what a merge must cover to record its source
+# as a parent. The merge page offers exactly these (`selectable` in web/js/merge.js).
+SELECTABLE = ("take", "conflict")
+
 _COLUMNS = (
     "id, target_branch_id, source_ref, base_snapshot_id, target_fingerprint, "
-    "selection, decisions, status, created_at, updated_at"
+    "selection, decisions, status, created_at, updated_at, baseline_snapshot_id, "
+    "source_snapshot_id"
 )
 
 
@@ -83,6 +88,13 @@ def _row(row) -> dict:
         "status": row[7],
         "created_at": row[8],
         "updated_at": row[9],
+        # The draft the target was at when the merge was applied — not the merge base
+        # above. It is what the graph hangs the "picked from" edge on (§7.9), and it is
+        # null until the merge applies.
+        "baseline_snapshot_id": row[10],
+        # The draft the merge took from, when a draft held that work; null while the
+        # source is a branch's open draft. Also null until the merge applies.
+        "source_snapshot_id": row[11],
     }
 
 
@@ -111,7 +123,8 @@ def _write(conn: sqlite3.Connection, session: dict, **changes) -> dict:
     fields = {**session, **changes, "updated_at": clock.now_iso()}
     conn.execute(
         "UPDATE merge_sessions SET base_snapshot_id=?, target_fingerprint=?, selection=?, "
-        "decisions=?, status=?, updated_at=? WHERE id=?",
+        "decisions=?, status=?, updated_at=?, baseline_snapshot_id=?, source_snapshot_id=? "
+        "WHERE id=?",
         (
             fields["base_snapshot_id"],
             fields["target_fingerprint"],
@@ -119,6 +132,8 @@ def _write(conn: sqlite3.Connection, session: dict, **changes) -> dict:
             json.dumps(fields["decisions"]),
             fields["status"],
             fields["updated_at"],
+            fields["baseline_snapshot_id"],
+            fields["source_snapshot_id"],
             fields["id"],
         ),
     )
@@ -162,12 +177,28 @@ def _source_view(project_path: Path, session: dict):
 def _source_draft(session: dict) -> str | None:
     """The source's own draft id, or None when it is a head with unsaved changes.
 
-    §7.9's complete merge records the source as a parent, and a parent means "everything
-    in it is already accounted for". No draft accounts for an unsaved head's changes, so
-    only a draft source can be declared complete.
+    §7.9 records the source as a parent, and a parent means "everything in it is already
+    accounted for". No draft accounts for a branch's open draft — it keeps changing —
+    so such a source records none, whatever the selection covers.
     """
     source = session["source"]
     return source["id"] if source["kind"] == "snapshot" else None
+
+
+def _parent_source(session: dict, planned: dict) -> str | None:
+    """The source draft to record as a parent, or None for a merge that leaves work behind.
+
+    §7.9's declaration is derived, not asked: a parent is recorded when the selection
+    covers every item that can be ticked — the same set the merge page offers — and not
+    otherwise. An item left unticked is work on that branch this merge does not have,
+    and recording the parent anyway would make the next plan read it as `keep,
+    deleted_here` against a base that already contains it.
+    """
+    source_id = _source_draft(session)
+    if source_id is None:
+        return None
+    selectable = {i["key"] for i in planned["items"] if i["state"] in SELECTABLE}
+    return source_id if selectable <= set(session["selection"]) else None
 
 
 def _target_view(project_path: Path, branch: dict):
@@ -265,7 +296,7 @@ def start(
         session["target_fingerprint"] = _fingerprint(project_path, target)
         session["id"] = _new_id(conn)
         conn.execute(
-            f"INSERT INTO merge_sessions ({_COLUMNS}) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            f"INSERT INTO merge_sessions ({_COLUMNS}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 session["id"],
                 session["target_branch_id"],
@@ -277,6 +308,8 @@ def start(
                 OPEN,
                 clock.now_iso(),
                 clock.now_iso(),
+                None,
+                None,
             ),
         )
         return _get(conn, session["id"])
@@ -387,13 +420,11 @@ def preview(project_path: Path, session_id: str) -> dict:
         return {**execute.dry_run(target, planned), "plan": planned}
 
 
-def apply(project_path: Path, session_id: str, *, complete: bool = False) -> dict:
+def apply(project_path: Path, session_id: str) -> dict:
     """Apply this session's plan to the target branch's head.
 
-    `complete` declares §7.9's complete merge: everything in the source is now accounted
-    for, so it becomes a parent at that branch's next save. It needs a draft source — an
-    unsaved head's changes are not accounted for by any draft, so the declaration would
-    be false.
+    What the merge records is read off the selection, not passed in (§7.9): see
+    `_parent_source`.
 
     No lock is held across this call. A live target's `execute.apply` takes the manifest
     lock itself (§4.5), and a parked target's merge takes it below — so the session row
@@ -402,26 +433,56 @@ def apply(project_path: Path, session_id: str, *, complete: bool = False) -> dic
     with closing(store.connect(project_path)) as conn:
         session = _get(conn, session_id)
     _require_open(session)
-    if complete and _source_draft(session) is None:
-        raise ValueError(
-            "A complete merge needs a saved draft as its source. Save that branch's "
-            "draft first, or merge without declaring it complete."
-        )
     branch = store.get_branch(project_path, session["target_branch_id"])
     if branch["is_current"]:
-        result = _live(project_path, session, complete)
+        result = _live(project_path, session)
     else:
         with store.locked(project_path) as conn:
-            result = _parked(project_path, session, conn, branch, complete)
+            result = _parked(project_path, session, conn, branch)
     if result["status"] == "applied":
-        _mark(project_path, session_id, APPLIED)
+        # Both ends of the graph's dashed edge (§7.9): the draft the target was at, and
+        # the draft the work came from. The second is null while the source is a branch's
+        # open draft, because no draft holds that work yet.
+        _mark(
+            project_path,
+            session_id,
+            APPLIED,
+            baseline_snapshot_id=result["baseline"]["id"],
+            source_snapshot_id=_taken_from(project_path, session),
+        )
     return result
 
 
-def _mark(project_path: Path, session_id: str, status: str) -> dict:
+def _mark(project_path: Path, session_id: str, status: str, **changes) -> dict:
     """Set a session's status in its own manifest transaction."""
     with store.locked(project_path) as conn:
-        return _write(conn, _get(conn, session_id), status=status)
+        return _write(conn, _get(conn, session_id), status=status, **changes)
+
+
+def _taken_from(project_path: Path, session: dict) -> str | None:
+    """The draft this merge's work came from, when a draft holds it (§7.9).
+
+    A snapshot source is that draft. A branch source is its saved draft only while its
+    head has nothing unsaved: once it does, the work is in the open draft, no draft holds
+    it, and the graph points at the first draft that branch saves after this merge — the
+    save that freezes it.
+    """
+    source = session["source"]
+    if source["kind"] == "snapshot":
+        return source["id"]
+    branch = store.get_branch(project_path, source["id"])
+    saved = next(
+        (
+            draft
+            for draft in store.list_branches(project_path)["snapshots"]
+            if draft["id"] == branch["base_snapshot_id"]
+        ),
+        None,
+    )
+    if saved is None:
+        return None
+    clean = _fingerprint(project_path, branch) == saved["fingerprint"]
+    return saved["id"] if clean else None
 
 
 def _source_name(project_path: Path, session: dict) -> str:
@@ -435,19 +496,19 @@ def _source_name(project_path: Path, session: dict) -> str:
     return source["id"]
 
 
-def _live(project_path: Path, session: dict, complete: bool) -> dict:
+def _live(project_path: Path, session: dict) -> dict:
     """The live head is the target: `execute.apply` owns this path end to end."""
     branch = store.get_branch(project_path, session["target_branch_id"])
     planned = _plan(project_path, session, branch)
     return execute.apply(
         project_path,
         planned,
-        parent_source=_source_draft(session) if complete else None,
+        parent_source=_parent_source(session, planned),
         label=f"Before merge from {_source_name(project_path, session)}",
     )
 
 
-def _parked(project_path: Path, session: dict, conn, branch: dict, complete: bool) -> dict:
+def _parked(project_path: Path, session: dict, conn, branch: dict) -> dict:
     """Merge into a branch that is not loaded: copy its head out, apply, write back.
 
     `execute.apply` would adopt the throwaway copy as a new project instead of merging
@@ -491,9 +552,8 @@ def _parked(project_path: Path, session: dict, conn, branch: dict, complete: boo
             return {"status": "refused", "failures": failures, "baseline": baseline}
         store._park(project_path, scratch / ".story" / "story.db", head)
         parents = None
-        if complete:
-            source_id = _source_draft(session)
-            assert source_id is not None, "a complete merge was refused without a draft source"
+        source_id = _parent_source(session, planned)
+        if source_id is not None:
             parents = store.record_pending_parent(
                 project_path, source_id, conn=conn, branch_id=branch["id"]
             )

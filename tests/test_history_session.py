@@ -300,10 +300,11 @@ def test_a_stale_session_offers_its_inputs_for_a_new_one(project):
     assert session.apply(project, again["id"])["status"] == "applied"
 
 
-def test_a_complete_merge_records_its_source_as_a_parent(project):
+def test_a_merge_that_ticks_every_item_records_its_source_as_a_parent(project):
+    """§7.9: covering everything selectable IS the declaration, so there is nothing to ask."""
     started = _start(project)
 
-    result = session.apply(project, started["id"], complete=True)
+    result = session.apply(project, started["id"])
 
     assert result["parents"] == [_side(project)]
     edit_entity(project, "character", "mira", {"name": "After"}, "ours")
@@ -311,15 +312,28 @@ def test_a_complete_merge_records_its_source_as_a_parent(project):
     assert saved["parents"] == [result["baseline"]["id"], _side(project)]
 
 
-def test_a_cherry_pick_records_no_parent(project):
-    started = _start(project)
+def test_a_merge_that_leaves_one_item_out_records_no_parent(project):
+    """§7.9: what was not ticked is work on that branch this merge does not have."""
+    store.switch(project, "side")
+    edit_entity(project, "character", "mira", {"name": "Mira On Side"}, "side")
+    store.save_snapshot(project, "Side 2")
+    store.switch(project, "main")
+    started = session.start(
+        project, "main", {"kind": "snapshot", "id": _side(project, "Side 2")}, selection=[NAME]
+    )
+    selectable = [
+        i["key"]
+        for i in session.show(project, started["id"])["plan"]["items"]
+        if i["state"] in ("take", "conflict")
+    ]
+    assert selectable == [NAME, "field:character:mira:name"]
 
     result = session.apply(project, started["id"])
 
-    assert result["parents"] is None
+    assert result["status"] == "applied" and result["parents"] is None
     edit_entity(project, "character", "mira", {"name": "After"}, "ours")
     saved = store.save_snapshot(project, "After the pick")
-    assert _side(project) not in saved["parents"]
+    assert _side(project, "Side 2") not in saved["parents"]
 
 
 def test_discard_closes_the_session_without_touching_the_project(project):
@@ -349,13 +363,14 @@ def test_the_source_may_be_another_branch_head_with_unsaved_changes(project):
     assert _name(project) == "Unsaved On Side"
 
 
-def test_a_complete_merge_from_an_unsaved_head_is_refused(project):
-    """A parent means "everything in it is accounted for"; no draft accounts for these."""
+def test_a_merge_from_an_open_draft_records_no_parent(project):
+    """Nothing is accounted for by an open draft, so a full selection still records none."""
     started = session.start(project, "main", {"kind": "branch", "id": "side"}, selection=[NAME])
 
-    with pytest.raises(ValueError, match="complete merge needs a saved draft"):
-        session.apply(project, started["id"], complete=True)
-    assert _name(project) == "Kael"
+    result = session.apply(project, started["id"])
+
+    assert result["status"] == "applied" and result["parents"] is None
+    assert _name(project) == "Kael On Side"
 
 
 def test_a_head_source_that_is_the_target_is_refused(project):
@@ -463,13 +478,13 @@ def test_a_stale_parked_target_is_refused_and_its_head_is_unchanged(project):
     assert _head_name(project, "target2") == "Kael"
 
 
-def test_a_complete_merge_into_a_parked_target_records_on_that_branch(project):
+def test_a_full_merge_into_a_parked_target_records_on_that_branch(project):
     """Recording on the current branch would attribute the merge to the wrong line."""
     root = store.head_state(project)["base"]["id"]
     store.branch_from(project, root, "target2")
     started = _start(project, target="target2")
 
-    result = session.apply(project, started["id"], complete=True)
+    result = session.apply(project, started["id"])
 
     assert result["parents"] == [_side(project)]
     assert store.get_branch(project, "main")["pending_merge_parents"] == []

@@ -1252,12 +1252,130 @@ Closes the gaps patch 4 listed, plus one it did not know about.
   saved first ("Before merge from B"). That draft is made for every merge; "complete"
   only adds the pending parent that the next Save on the target turns into a real one.
   The draft's name now reads "<branch> · open draft", as everywhere else.
+  *(Superseded: the declaration is derived from the selection now, and the checkbox is
+  gone — see "Parentage derived, not asked" below.)*
 
 **Still open, on purpose**
 - A scene that *moves* because its `sequence_id` field is taken from theirs gets no
   placement decision (only created scenes and sequences do). Replace on a scene that
   already exists (a `plot_roles` field conflict) trashes the holder but cannot move it.
 - No chat is docked on the merge page; the Ask Hermes contract is under patch 4.
+
+### Parentage derived, not asked (§7.9, option A)
+The distinction stays — a parent means "everything in that draft is accounted for" —
+and only the question goes. A merge records the source as a parent when the selection
+covers **every item that can be ticked**: every plan item whose `state` is `take` or
+`conflict`, the merge page's own `selectable` predicate. Nothing else changed: when it
+holds, `store.record_pending_parent` runs exactly as before, the next *Save draft* on the
+target writes the second `snapshot_parents` row, the graph draws a solid join, and the
+next merge starts from the source. When it does not hold, no parent is recorded and the
+dashed "picked from" edge stays, truthfully meaning there is work on that branch the
+merge did not take.
+
+Why derived rather than offered: with the base moved, `plan.py:388-393` turns an item
+the source changed and the selection skipped into `keep, deleted_here` — an invisible
+rejection, or a D9 about a deletion nobody made. So a parent recorded over untaken work
+is not a cosmetic lie; it loses content on the merge after.
+
+- `session.apply`, `_live` and `_parked` lost their `complete` argument;
+  `_parent_source(session, planned)` reads the plan they already derived.
+- The "A complete merge needs a saved draft as its source" refusal is gone: a source
+  that is a branch's open draft (`_source_draft(session) is None`) records no parent and
+  the merge is applied.
+- `execute.apply` is untouched: `parent_source=` and the `parents` key in the result are
+  still the contract; only the caller's decision moved.
+- `POST …/apply` lost the `complete` field. `merge.js` lost the checkbox and both hint
+  paragraphs; the dialog says which of the two outcomes this apply will have (it can
+  tell from the same predicate, so it does not promise a parent the server will not
+  record), and the result screen reads the server's `parents` list instead of a client
+  flag.
+- The graph needed no change for this one: before the save the session is a dashed
+  "picked from" edge, and after it `_picked_from` stops listing the merge because the
+  source is a parent of the draft the branch saved. That check was branch-wide, which is
+  the bug the next note fixes. `projects.css` is untouched.
+
+Tests: a full selection records the parent, all-but-one records none (the premise — two
+selectable items — is asserted in the test), a merge from a branch's open draft with
+everything ticked records none and does not raise, and the graph keeps a pick for the
+merge that left work behind. A full merge into a parked target still records the parent
+on that branch rather than on the current one, as its existing test pins.
+
+### `merge_base` after a merge (§7.1)
+None of the above was visible because the base never advanced: `merge_base` ranked every
+shared ancestor by `(max(ours, theirs), ours, id)` and took the first. Right after a
+complete merge the source is 0 from `theirs` and 1 from `ours`, while its own parent is 1
+from both — a tie — and the `id` tiebreak is timestamp-ascending, so the **older** draft
+won. A declared merge therefore left the base where it was, and `imprecise` reported a
+criss-cross for a history with exactly one real merge base.
+
+Now, before ranking, a candidate that another candidate descends from is dropped (git's
+rule: a draft is never nearer than one of its own descendants), and the survivors are
+ranked as before. A genuine tie — equal `(max, ours)` — takes the **most recent** draft
+rather than the smallest id, and `imprecise` is reported only for those. Tests: the base
+of the draft after a complete merge is the source; the linear case still returns the
+nearest shared draft; the criss-cross case still reports `imprecise` and now also pins
+the newer of the two.
+
+Checked end to end on a copy of `~/white-words-studio/projects/demo` under `/tmp`:
+merged `the-ending` into `main` with the one selectable item ticked (a D2 answered
+`theirs`), applied, saved — the new draft's parents are the pre-merge draft and the
+source, `merge_base(new, source)` is the source with `imprecise: false`, and a second
+merge from the same source offers nothing selectable and starts from the source.
+
+### A partial merge now stays visible where it happened (§7.9, §12)
+The complaint: merge a scene from B into main, save → a dashed "picked from" edge. Merge
+B's character too (which completes it), save again → the dashed edge vanished and only
+the solid join remained, as if nothing had been taken at the first save. Both merges were
+drawn as one edge into the *branch's tip*, and the "already a parent here" test was
+branch-wide, so the second save erased the first merge's edge and the history read as
+though the whole merge had happened at draft 2.
+
+Two things were wrong, and both are fixed:
+- **The edge has an anchor.** An applied session now records `baseline_snapshot_id` —
+  the target's own draft when the merge applied ("Before merge from B", or the draft it
+  reused). `graph._picked_from` turns that into the *landing draft*: the branch's first
+  draft saved after it, because a merge's changes reach the graph as the next save. The
+  edge runs from the source into that draft instead of into the tip;
+  `history-graph.js` draws it there and falls back to the tip when the draft is not in
+  the graph (or the row predates the column).
+- **The "already drawn" test is per draft.** A pick is dropped only when *its own*
+  landing draft carries the source as a parent — the solid join already says it — rather
+  than when any draft on the branch reaches it. A row with a null baseline keeps the old
+  branch-wide test, so nothing changes shape on read for existing manifests.
+- **The source side moves too.** A merge may take from another branch's *open* draft, in
+  which case the edge has no draft to start from and starts at that branch's tip. Once
+  that branch saves, the taken work lives in the saved draft, and the edge moves there.
+- **…but only to the save that froze the work.** The first attempt at the tail followed
+  the branch's *latest* save, so a later edit-and-save on the source branch stole both
+  edges and the graph read as though the merge had taken that newer draft. The merge now
+  records `source_snapshot_id` when a saved draft held the work at apply time; when it did
+  not (the branch's head had unsaved changes, or the row predates the column), the tail is
+  the branch's *first* draft saved after the one it was at — and the branch's tip while
+  nothing has been saved. Both tails then stay put through any number of later saves.
+- Manifest: `merge_sessions` gains two nullable columns, `baseline_snapshot_id` and
+  `source_snapshot_id`, with the manifest's first migration (`history.db`
+  `BASELINE 1 → 2`). Old rows read as null and fall back to the branch-level rules.
+- Known shape, not a bug: an edge points at the first draft the branch saved *after* the
+  merge, so two merges applied before any save both land in the draft that freezes them —
+  which can be the second merge's own "Before merge" draft, a real node on the lane.
+
+Verified on a copy of the demo: branch `probe` changes two scenes; merge one into
+`main`, save (draft 1) → pick `{draft: draft 1, source: probe draft}`; merge the second,
+save (draft 2, parents include the source) → the pick is still there, on draft 1, and
+draft 2 has the solid join; `merge_base(draft 2, source)` is the source, `imprecise`
+false. Tests: the edge lands on the saved draft, survives the later complete merge, falls
+back to the branch when the anchor is unknown and when the draft is not in the graph,
+and the harness pins the geometry (into the draft, two picks into two drafts, missing
+draft falling back to the tip).
+
+The source side was checked with the reported sequence, on a copy of the demo: a
+character and a scene created on branch `probe` and left *unsaved*; both merged into
+`main` one at a time, saving `main` after each (drafts 1 and 2); then `probe` saved
+("Probe, first save"); then the character changed there and saved again. The two picks
+start at `probe`'s tip (`from: null`) until its first save, then at that first save for
+good — a later edit-and-save on `probe` does not move them — and land on drafts 1 and 2.
+Tests: the tail lands on the save that froze the work and stays there through later
+saves, and a merge from a branch that had already saved keeps the draft it took.
 
 ### Deviations
 ### Issues
