@@ -661,6 +661,29 @@ def test_the_merge_base_of_two_siblings_is_their_common_parent(project):
     }
 
 
+def test_the_draft_after_a_complete_merge_has_the_source_as_its_base(project):
+    """§7.1: the most recent shared draft, and the source IS one.
+
+    A complete merge leaves the source 0 steps from itself and 1 from ours, while the
+    source's own parent is 1 from both — a tie. Ranking alone then keeps the OLDER
+    draft, so the base never advances and a history with one real merge base reports
+    `imprecise`. Dropping the candidates another candidate descends from settles it.
+    """
+    first = _saved(project, "first")
+    branch = store.branch_from(project, first["id"], "side")
+    store.switch(project, branch["id"])
+    source = _renamed(project, "side-draft", "Kael Side")
+    store.switch(project, store.list_branches(project)["branches"][0]["id"])
+    store.record_pending_parent(project, source["id"])
+    merged = _renamed(project, "merged", "Kael Merged")
+
+    assert merged["parents"] == [first["id"], source["id"]]
+    assert store.merge_base(project, merged["id"], source["id"]) == {
+        "base": source["id"],
+        "imprecise": False,
+    }
+
+
 def test_the_merge_base_prefers_the_nearest_shared_draft(project):
     """A cherry-picked source cannot beat a later shared ancestor (§7.1)."""
     first = _saved(project, "first")
@@ -672,10 +695,11 @@ def test_the_merge_base_prefers_the_nearest_shared_draft(project):
 
 
 def test_a_criss_cross_history_is_reported_imprecise(project):
-    """Two equally near shared drafts: one is taken, and the plan is told it is a guess.
+    """Two equally near shared drafts: the newer is taken and the plan is told it is a guess.
 
     Both merge drafts carry `left` and `right` as parents, so each is one step from
-    both and neither can win — the recursive-merge shape (§14-F) the flag exists for.
+    both and neither is nearer — the recursive-merge shape (§14-F) the flag exists for.
+    `root` is a candidate too, but both sides descend from it, so it is dropped.
     """
     root = _saved(project, "root")
     left = store.branch_from(project, root["id"], "left")
@@ -703,7 +727,7 @@ def test_a_criss_cross_history_is_reported_imprecise(project):
     second_merge = merge_on(second["id"], "merge-two")
 
     result = store.merge_base(project, first_merge["id"], second_merge["id"])
-    assert result["base"] in sides.values()
+    assert result["base"] == sides[right["id"]]  # the more recent of the two
     assert result["imprecise"] is True
 
 

@@ -320,11 +320,17 @@ def merge_base(project_path: Path, target_snapshot_id: str, source_snapshot_id: 
     """The most recent draft both sides descend from — a merge's base (§7.1).
 
     Walks `snapshot_parents` from each side. The candidates are the source's reachable
-    ancestors that the target also reaches; the base is the one whose longest distance
-    from its own side is smallest, so a cherry-picked source can never beat a real
-    shared ancestor. Several candidates at the same distance means a criss-cross
-    history: one is taken and `imprecise` says so, rather than a recursive merge
-    (§14-F).
+    ancestors that the target also reaches, minus any candidate that another candidate
+    descends from: a draft is never nearer than one of its own descendants, so the
+    further one can only win a tie. Git drops them for the same reason, and the shape
+    that needs it is a complete merge — there the source is 0 steps from itself and 1
+    from ours, while its own parent is 1 from both, so the tie kept the base at the
+    parent the merge had already absorbed.
+
+    What survives is ranked by its longest distance from either side, then by its
+    distance from ours, so a cherry-picked source cannot beat a real shared ancestor.
+    Two survivors with the same rank mean a criss-cross history: the most recent is
+    taken and `imprecise` says so, rather than a recursive merge (§14-F).
 
     A missing ancestor is not an error: every project descends from its first draft, so
     two drafts of one project always meet. `base is None` means only that a caller
@@ -332,9 +338,12 @@ def merge_base(project_path: Path, target_snapshot_id: str, source_snapshot_id: 
     """
     conn = connect(project_path)
     try:
-        known = {r[0] for r in conn.execute("SELECT id FROM snapshots")}
-        if target_snapshot_id not in known or source_snapshot_id not in known:
-            missing = [s for s in (target_snapshot_id, source_snapshot_id) if s not in known]
+        created = {
+            snapshot_id: stamp
+            for snapshot_id, stamp in conn.execute("SELECT id, created_at FROM snapshots")
+        }
+        if target_snapshot_id not in created or source_snapshot_id not in created:
+            missing = [s for s in (target_snapshot_id, source_snapshot_id) if s not in created]
             raise ValueError(f"No such draft: {', '.join(missing)}.")
         distance = _ancestor_distances(conn)
     finally:
@@ -353,10 +362,15 @@ def merge_base(project_path: Path, target_snapshot_id: str, source_snapshot_id: 
     shared = set(ours) & set(theirs)
     if not shared:
         return {"base": None, "imprecise": False}
-    scored = sorted(shared, key=lambda s: (max(ours[s], theirs[s]), ours[s], s))
-    best = max(ours[scored[0]], theirs[scored[0]])
-    tied = [s for s in scored if max(ours[s], theirs[s]) == best]
-    return {"base": scored[0], "imprecise": len(tied) > 1}
+    reached = {sid: nearest(sid) for sid in shared}
+    survivors = [s for s in shared if not any(s != d and s in reached[d] for d in shared)]
+    scored = sorted(survivors, key=lambda s: (max(ours[s], theirs[s]), ours[s]))
+    best = (max(ours[scored[0]], theirs[scored[0]]), ours[scored[0]])
+    tied = [s for s in scored if (max(ours[s], theirs[s]), ours[s]) == best]
+    # A tie means either draft answers the same question; take the most recent, which
+    # is the one whose changes the other side is likeliest to have seen.
+    base = max(tied, key=lambda s: (created.get(s, ""), s))
+    return {"base": base, "imprecise": len(tied) > 1}
 
 
 def _ancestor_distances(conn: sqlite3.Connection) -> dict[str, list[str]]:
