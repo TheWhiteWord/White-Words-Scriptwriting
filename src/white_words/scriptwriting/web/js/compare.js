@@ -78,6 +78,13 @@ window.DASH = window.DASH || {};
     if (total) bits.push((total === 1 ? '1 entity differs' : total + ' entities differ') + ' (' + kinds.join(', ') + ')');
     if (orders) bits.push(plural(orders, 'order change'));
     if (scenes) bits.push((scenes === 1 ? '1 scene differs' : scenes + ' scenes differ') + ' in the script');
+    // How much of that B can actually give — the same number the merge bar acts on.
+    // Only alongside a difference: two identical drafts say so, not "nothing to bring".
+    if (m.candidates && bits.length) {
+      bits.push(m.candidates.bringable
+        ? m.candidates.bringable + ' can be brought from ' + m.labels.b
+        : 'nothing to bring from ' + m.labels.b);
+    }
     return { text: bits.join(' · '), identical: !bits.length };
   }
 
@@ -159,12 +166,22 @@ window.DASH = window.DASH || {};
   }
 
   // A merge goes into a branch's open draft, so A has to be one; B is where it comes from.
+  // The bar says how much of the difference B can actually give: a difference that is
+  // only on A's side (B is simply behind) is not bringable, and promising it sent people
+  // to a plan with nothing in it (§12).
   function mergeBar(m) {
     if (m.a === m.b) return '';
     if (m.a.indexOf('branch:') !== 0) return '<p class="cp-hint">To bring changes from B into a branch, choose that branch\'s open draft as A.</p>';
     const target = (m.hist.branches || []).find((b) => 'branch:' + b.id === m.a);
-    return '<div class="cp-mergebar"><button class="btn btn-primary" data-cp="merge">Merge B into ' + esc(target ? target.name : 'this branch') + '…</button>'
-      + '<span class="cp-hint">Choose which changes to bring, then settle what clashes. Nothing is applied until you say so.</span></div>';
+    const name = target ? target.name : 'this branch';
+    const c = m.candidates;
+    if (c && !c.bringable) {
+      return '<div class="cp-mergebar"><button class="btn btn-primary" data-cp="merge" disabled>Nothing to bring from B</button>'
+        + '<span class="cp-hint">Every difference above is already on ' + esc(name) + '\'s side: ' + esc(m.labels.b) + ' has nothing here that ' + esc(name) + ' does not have.</span></div>';
+    }
+    return '<div class="cp-mergebar"><button class="btn btn-primary" data-cp="merge">Merge B into ' + esc(name) + '…</button>'
+      + '<span class="cp-hint">' + (c ? esc(plural(c.bringable, 'change')) + ' here ' + (c.bringable === 1 ? 'is B\'s' : 'are B\'s') + ' to give. ' : '')
+      + 'Choose which changes to bring, then settle what clashes. Nothing is applied until you say so.</span></div>';
   }
 
   function html(m) {
@@ -191,16 +208,23 @@ window.DASH = window.DASH || {};
     el.innerHTML = '<div class="pj-inner"><p class="pj-empty">Comparing…</p></div>';
     let m;
     try {
-      const [hist, diff, ia, ib] = await Promise.all([
+      // What B can still give, when a merge is on offer. A failure here must not break
+      // the comparison: the bar simply says less.
+      const waiting = a.indexOf('branch:') !== 0 || a === b ? Promise.resolve(null) : D.historyApi(
+        slug, 'GET',
+        '/merges/candidates?target=' + encodeURIComponent(a.slice('branch:'.length)) + '&source=' + encodeURIComponent(b),
+      ).catch(() => null);
+      const [hist, diff, ia, ib, candidates] = await Promise.all([
         D.historyApi(slug, 'GET', '/'),
         D.historyApi(slug, 'GET', '/diff?a=' + encodeURIComponent(a) + '&b=' + encodeURIComponent(b)),
         D.historyApi(slug, 'GET', '/read/' + encodeURIComponent(a) + '/entities'),
         D.historyApi(slug, 'GET', '/read/' + encodeURIComponent(b) + '/entities'),
+        waiting,
       ]);
       const names = {};
       ia.entities.concat(ib.entities).forEach((e) => { names[e.id] = { name: e.name, type: e.type }; });
       ib.entities.forEach((e) => { names[e.id] = { name: e.name, type: e.type }; });
-      m = { projectName: ctx.projectName(slug), a, b, hist, diff, names, labels: { a: C.refLabel(a, hist), b: C.refLabel(b, hist) }, tab: S.tab, showSame: S.showSame };
+      m = { projectName: ctx.projectName(slug), a, b, hist, diff, names, candidates, labels: { a: C.refLabel(a, hist), b: C.refLabel(b, hist) }, tab: S.tab, showSame: S.showSame };
     } catch (e) {
       el.innerHTML = '<div class="pj-inner"><a class="btn" href="#/">← Projects</a><p class="pj-empty bad">' + esc(e.message) + '</p></div>';
       return;

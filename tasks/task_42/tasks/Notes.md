@@ -1377,5 +1377,43 @@ good — a later edit-and-save on `probe` does not move them — and land on dra
 Tests: the tail lands on the save that froze the work and stays there through later
 saves, and a merge from a branch that had already saved keeps the draft it took.
 
+### The compare page no longer offers a merge with nothing in it (§12)
+The complaint: after merging a branch into `main` in two steps, each followed by a save,
+comparing `main` with the branch still said there were changes to merge — and starting
+that merge showed an empty plan.
+
+The two pages ask different questions, and nothing said so:
+- **Compare is two-way.** `GET /history/diff` runs `diff.compare(A, B)`, so a difference
+  that exists only on A's side is listed as a change. When B is simply *behind* — you took
+  everything it had, then saved, then edited on `main` — that difference is real but it is
+  A's, not B's.
+- **The merge is three-way.** It plans `base → source → target`, and a change only A has
+  is `keep`, i.e. not tickable. On a copy of the demo the reported shape reproduced
+  exactly: `main` vs `lion-arc` → 10 two-way differences, plan `{'keep': 16}`, selectable
+  `[]`; `main` vs `tighten-act-two` → 1 difference, still nothing selectable.
+
+The fix is to say how much of the difference B can give, where the merge is offered.
+`session.candidates(project, target, source)` derives the plan from a throwaway input set
+(the same `_base` / `_fingerprint` / `_plan` a session uses) and returns `bringable`
+(`take` + `conflict`), `conflicts` and `only_yours` (`keep`), with nothing written — no
+session row, so the counts cannot drift from what Apply would list. `GET
+/api/projects/{slug}/history/merges/candidates?target=&source=` exposes it, and
+`compare.js` asks for it when A is a branch's open draft: the summary gains "N can be
+brought from B" or "nothing to bring from B", and at zero the merge button is disabled
+with the reason ("every difference above is already on A's side"). A failed or missing
+answer leaves the old bar alone — the comparison must not break because the count did.
+
+Verified on a copy of the demo, with main-only edits so the branch is behind: character
+and scene created on branch `arc`, `main` edited and saved, then `arc`'s character merged
+and saved, then its scene merged and saved. Two-way differences went 4 → 3 → 2;
+`bringable` went 2 → 1 → 0, and a merge started from the same draft afterwards lists no
+selectable key. Tests: `session.candidates` counts what the source can give, says nothing
+is bringable when the source is behind (all `keep`), reads a branch head, refuses a
+branch merged into itself; the route returns the counts, returns zero for a source that
+is behind, and 422s on a malformed ref; the harness pins the bar's states (nothing to
+bring, counted, unsized when the answer is missing) and that two identical drafts still
+read as identical rather than as "nothing to bring". No graph change: `pick` and `pending`
+edges are untouched, because this is a property of the page, not of history.
+
 ### Deviations
 ### Issues

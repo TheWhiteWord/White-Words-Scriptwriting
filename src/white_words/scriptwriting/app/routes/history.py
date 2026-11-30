@@ -264,6 +264,21 @@ def make_router(config, app):
             ),
         )
 
+    @router.get("/api/projects/{slug}/history/merges/candidates")
+    def merge_candidates(slug: str, target: str, source: str):
+        """What a merge could still bring: the compare page's merge bar (§12).
+
+        A read, not a session: the page shows it before anyone commits to a merge, and
+        a page that promised work the source does not have sent people to an empty plan.
+        """
+        from white_words.scriptwriting.core.history import session
+
+        try:
+            source_ref = _ref(source)
+        except ValueError as e:
+            return _err(422, "invalid", str(e))
+        return _run(slug, lambda p: session.candidates(p, target, source_ref))
+
     @router.get("/api/projects/{slug}/history/merges/{session_id}")
     def show_merge(slug: str, session_id: str):
         """The session, its freshly derived plan, and whether it still applies."""

@@ -344,6 +344,56 @@ def test_applying_a_merge_loads_the_source_value(client):
     assert row[0] == "Kael Theirs"
 
 
+def test_the_candidates_route_says_what_a_merge_could_still_bring(client):
+    """The compare page's merge bar: how much the source has, without opening a session."""
+    tc, project = client
+    theirs = _conflict(project)
+    root = store.head_state(project)["branch"]["base_snapshot_id"]
+
+    r = tc.get(
+        f"/api/projects/{SLUG}/history/merges/candidates",
+        params={"target": "main", "source": f"snapshot:{theirs}"},
+        headers=HDR,
+    )
+
+    assert r.status_code == 200
+    body = r.json()
+    assert body["target"] == "main" and body["source"]["id"] == theirs
+    assert body["bringable"] == 1 and body["conflicts"] == 1
+
+    behind = tc.get(
+        f"/api/projects/{SLUG}/history/merges/candidates",
+        params={"target": "main", "source": f"snapshot:{root}"},
+        headers=HDR,
+    ).json()
+    assert behind["bringable"] == 0 and behind["only_yours"] == 1
+
+
+def test_the_candidates_route_rejects_a_malformed_ref(client):
+    tc, _project = client
+
+    r = tc.get(
+        f"/api/projects/{SLUG}/history/merges/candidates",
+        params={"target": "main", "source": "nonsense:1"},
+        headers=HDR,
+    )
+
+    assert r.status_code == 422 and r.json()["error"]["code"] == "invalid"
+
+
+def test_the_candidates_route_refuses_a_branch_merged_into_itself(client):
+    tc, project = client
+    _conflict(project)
+
+    r = tc.get(
+        f"/api/projects/{SLUG}/history/merges/candidates",
+        params={"target": "main", "source": "branch:main"},
+        headers=HDR,
+    )
+
+    assert r.status_code == 409 and "cannot be merged into itself" in r.json()["error"]["message"]
+
+
 def _rows(project, sql):
     import sqlite3
 

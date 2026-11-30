@@ -301,6 +301,7 @@ Modules (both added to `TOOL_MODULES`):
 - **Landing page**: a simple project list, each row showing the current draft and a "changes since" hint; expanding a row shows its branches; expanding further shows the graph.
 - **Graph**: lanes with nodes (drafts) and lines (parents), solid for parents, dashed for "picked from" — drawn from the source's draft (or its tip while unsaved) into the draft the merge landed in, §7.9 — a dashed tip node per branch labelled "in progress". Drawn without a library.
 - **Workspace**: pick two drafts → diff in an entity view and a script view; select; the decisions appear as a form; the plan and its dry-run verdict are always visible; the chat panel docks on the right, as in the current project view, scoped to the project and aware of the open decision.
+- **What B can still give**: the diff is two-way but a merge is three-way against the merge base, so a difference that exists only on A's side (B is simply behind) is listed and cannot be brought. When A is a branch's open draft, the compare page also asks `GET …/history/merges/candidates` — the counts the plan would have, derived without opening a session (§7.9) — and appends them to the summary. When nothing is bringable the merge button is disabled and the page says why, instead of offering a merge whose plan has nothing to tick.
 - **Principle**: not overwhelming, expandable, intuitive. The whole feature works with no agent.
 
 ## 13. Tasks and commit order

@@ -385,6 +385,50 @@ def test_an_unknown_source_is_refused(project):
         session.start(project, "main", {"kind": "branch", "id": "nope"})
 
 
+# ─── what is still bringable (§12) ──────────────────────────────────────────
+
+
+def test_candidates_count_what_the_source_can_still_give(project):
+    """The compare page asks this before it offers a merge, without opening a session."""
+    counts = session.candidates(project, "main", {"kind": "snapshot", "id": _side(project)})
+
+    assert counts["target"] == "main"
+    assert counts["source"]["kind"] == "snapshot" and counts["source"]["id"] == _side(project)
+    assert counts["base_snapshot_id"] == store.head_state(project)["base"]["id"]
+    assert counts["bringable"] == 1 and counts["conflicts"] == 0 and counts["only_yours"] == 0
+    assert _rows(project) == []
+
+
+def test_candidates_say_nothing_is_bringable_when_the_source_is_behind(project):
+    """A two-way difference with the source on the old side is not something to merge.
+
+    Every item is `keep` — the change is on the target's side only — so a page that
+    counted the two-way diff would offer a merge whose plan has nothing to tick.
+    """
+    root = store.head_state(project)["branch"]["base_snapshot_id"]
+    edit_entity(project, "character", "kael", {"name": "Unsaved On Main"}, "main")
+
+    counts = session.candidates(project, "main", {"kind": "snapshot", "id": root})
+
+    assert counts["bringable"] == 0 and counts["conflicts"] == 0
+    assert counts["only_yours"] == 1
+
+
+def test_candidates_read_a_branch_head_too(project):
+    store.switch(project, "side")
+    edit_entity(project, "character", "kael", {"name": "Unsaved On Side"}, "side")
+    store.switch(project, "main")
+
+    counts = session.candidates(project, "main", {"kind": "branch", "id": "side"})
+
+    assert counts["source"]["kind"] == "branch" and counts["bringable"] == 1
+
+
+def test_candidates_refuse_a_branch_merged_into_itself(project):
+    with pytest.raises(ValueError, match="cannot be merged into itself"):
+        session.candidates(project, "main", {"kind": "branch", "id": "main"})
+
+
 # ─── apply, parked target (§7.8) ────────────────────────────────────────────
 
 

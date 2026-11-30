@@ -52,6 +52,7 @@ class DecisionKeyError(ValueError):
 __all__ = [
     "start",
     "show",
+    "candidates",
     "set_selection",
     "set_decision",
     "preview",
@@ -313,6 +314,48 @@ def start(
             ),
         )
         return _get(conn, session["id"])
+
+
+def candidates(project_path: Path, target_branch_id: str, source: dict) -> dict:
+    """How much of a merge is still the source's to give, without opening a session.
+
+    The compare page shows how two states differ; this answers the question a person
+    asks next, and the one the page must answer before offering a merge: a difference
+    that exists only on the target's side (the source is simply behind) is not
+    bringable, and offering it promises a merge with nothing in it. §12.
+
+    Nothing is written: the plan is derived from a throwaway input set, exactly as a
+    session derives it, so the counts cannot disagree with what Apply would list.
+    """
+    store.adopt(project_path)
+    target = store.get_branch(project_path, target_branch_id)
+    resolved = _source_of(project_path, source)
+    if resolved["kind"] == "branch" and resolved["id"] == target["id"]:
+        raise ValueError(
+            f"{target['name']!r} cannot be merged into itself: it is the branch you are on."
+        )
+    unopened = {
+        "id": None,
+        "target_branch_id": target["id"],
+        "source": resolved,
+        "base_snapshot_id": None,
+        "target_fingerprint": None,
+        "selection": [],
+        "decisions": {},
+        "status": OPEN,
+    }
+    unopened["base_snapshot_id"] = _base(project_path, unopened)
+    unopened["target_fingerprint"] = _fingerprint(project_path, target)
+    planned = _plan(project_path, unopened, target)
+    states = [item["state"] for item in planned["items"]]
+    return {
+        "target": target["id"],
+        "source": resolved,
+        "base_snapshot_id": unopened["base_snapshot_id"],
+        "bringable": sum(1 for state in states if state in SELECTABLE),
+        "conflicts": sum(1 for state in states if state == "conflict"),
+        "only_yours": sum(1 for state in states if state == "keep"),
+    }
 
 
 def show(project_path: Path, session_id: str) -> dict:
