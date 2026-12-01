@@ -37,6 +37,24 @@ window.DASH = window.DASH || {};
   const selectable = (it) => it.state === 'take' || it.state === 'conflict';
   const text = (v) => (typeof v === 'string' ? v : v == null ? '' : JSON.stringify(v, null, 2));
 
+  // What a custom answer starts as: something the choice can be answered with at once.
+  // D2 is the exception and opens empty. Seeding it with theirs meant that clicking
+  // "custom" and then Apply wrote their value — the bug the typed value exists to fix,
+  // one click away — so the server keeps the decision open with "Write the value you want
+  // to keep." until something is typed. Re-clicking custom keeps what was typed.
+  const starter = (d, choice) => {
+    if (choice === 'custom' && d.code === 'D2') return d.choice === 'custom' && d.value != null ? d.value : undefined;
+    if (choice === 'custom' && d.code === 'D4') return (d.roles || []).find((r) => r !== d.role) || d.roles[0];
+    if (choice === 'custom' && d.code === 'D7') return (d.ours || []).concat((d.theirs || []).filter((id) => (d.ours || []).indexOf(id) < 0));
+    if (choice === 'keep-both') return { id: d.suggested_id };
+    if (choice === 'pick') {
+      const here = String(d.parent || '').split(':').slice(1).join(':');
+      const box = (d.choices || []).find((c) => c.id === here) || (d.choices || [])[0];
+      return { container: box ? box.id : '', after: 'end' };
+    }
+    return undefined;
+  };
+
   // "Scene “The farm” · status", whatever kind of key it is.
   function subject(key, m) {
     const p = String(key).split(':');
@@ -266,7 +284,7 @@ window.DASH = window.DASH || {};
       + '</p>';
   }
 
-  D.merge = { html, decisionHtml, subject, applyDialogHtml };
+  D.merge = { html, decisionHtml, subject, applyDialogHtml, starter };
 
   if (typeof document === 'undefined') return;
 
@@ -332,20 +350,6 @@ window.DASH = window.DASH || {};
       } catch (e) { fail(e); }
     };
     const decision = (key) => m.plan.decisions.find((d) => d.key === key);
-
-    // What a custom answer starts as: something valid, so it can be answered at once.
-    const starter = (d, choice) => {
-      if (choice === 'custom' && d.code === 'D2') return d.theirs;
-      if (choice === 'custom' && d.code === 'D4') return (d.roles || []).find((r) => r !== d.role) || d.roles[0];
-      if (choice === 'custom' && d.code === 'D7') return (d.ours || []).concat((d.theirs || []).filter((id) => (d.ours || []).indexOf(id) < 0));
-      if (choice === 'keep-both') return { id: d.suggested_id };
-      if (choice === 'pick') {
-        const here = String(d.parent || '').split(':').slice(1).join(':');
-        const box = (d.choices || []).find((c) => c.id === here) || (d.choices || [])[0];
-        return { container: box ? box.id : '', after: 'end' };
-      }
-      return undefined;
-    };
 
     const dialogApply = () => {
       D.efDialog({

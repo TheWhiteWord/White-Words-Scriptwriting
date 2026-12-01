@@ -62,6 +62,8 @@ Every row is a probe on this branch, not a reading of the spec.
   from an unsaved head is refused with "save that branch's draft first". "Everything in
   it is accounted for" cannot be claimed for changes that have no draft, so the
   declaration is only available for a source that is a draft.
+  *(Superseded by `03b2860`: the declaration is derived from the selection, so a head
+  source merges as before and simply records no parent — no refusal to hit.)*
 - **The `_park` `-wal` defect is fixed in this task**, in its own commit with its own
   test (finding 7). It is a data-loss path on the branch-switch that this feature
   already ships, and this task reuses the primitive for its write-back.
@@ -132,14 +134,18 @@ source ref, the resolved base, the selection, the decisions answered so far, and
 target's fingerprint at the moment it opened — never the op list. `show`, `preview` and
 `apply` each re-plan from the row, so a session cannot describe a plan the code would no
 longer produce. The API is `start`, `show`, `set_selection`, `set_decision`, `preview`,
-`apply(complete=False)` and `discard`; a closed session refuses further work with
-"start a new one".
+`apply` and `discard`; a closed session refuses further work with "start a new one".
+`apply` takes no `complete` flag: whether the merge records its source is read off the
+selection (§7.9, `03b2860`).
 
 **Two source kinds (§7.1).** A source is a draft (`{"kind": "snapshot"}`) or another
-branch's head (`{"kind": "branch"}`, read through `view.head_view`). A head's unsaved
-changes have no draft to be a parent, so a **complete** merge from one is refused with
-"save that branch's draft first" (owner decision); a cherry-pick from it works. A branch
-cannot be its own source.
+branch's head (`{"kind": "branch"}`, read through `view.head_view`, so its *unsaved*
+changes come along: a branch's head is parked on switch and read as it stands). A head's
+unsaved changes have no draft to be a parent, so a merge from one records none and the
+graph draws the dashed "picked from" edge instead — a save on that branch freezes the work
+and gives the edge its anchor. A branch cannot be its own source, and the branch being
+worked on cannot be a source at all: its head is `story.db`, with no parked copy to read,
+so the refusal says to save a draft there or switch first (`session._source_checked`).
 
 **Two target kinds (§7.8).** The live head delegates to `execute.apply`. A parked head
 takes the doc's steps directly — the pre-merge draft of *that* branch, the ops in one

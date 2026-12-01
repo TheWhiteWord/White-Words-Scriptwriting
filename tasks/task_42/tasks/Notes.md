@@ -1417,3 +1417,44 @@ edges are untouched, because this is a property of the page, not of history.
 
 ### Deviations
 ### Issues
+
+---
+
+## After the demo — six fixes the Oz build surfaced (task 43)
+
+`tasks/task_43/findings-for-task-42.md` recorded what the demo ran into. Each finding was
+re-checked against this branch by running the merge API, not by reading the summary: one
+described a bug that was already fixed, one was false, one is deliberate, one is fixture
+guidance — and the re-check turned up five things that did need work. They are settled here,
+and `tasks/task_42/fixes-from-task-43.md` carries the measurements and each brief.
+
+- **A custom value is checked against the field's declared type.** `_conflict_value` accepted
+  anything but `None`, so a wrong-typed `custom` answer left the plan `ready` and the preview
+  clean, then failed at apply as `ProgrammingError: Error binding parameter 1: type 'dict' is
+  not supported`. It now checks `ENTITY_SCHEMAS[type][name]["type"]` (`SHAPE_TYPE`,
+  `_cannot_use`) and rejects with the sentence a person reads — `“name” on a character takes
+  text, not dict.` — which keeps the decision open. §7.5's D2 says so now.
+- **A custom answer's op summary no longer says "use your own".** It reads `use what you
+  typed for <field>`, whoever wrote the value; `take theirs` stays for `theirs`. That summary
+  is what Preview and the Apply confirmation list.
+- **"Custom" on a D2 conflict opens empty.** It was seeded with `d.theirs` and posted at once,
+  so custom-then-Apply wrote theirs — the shape T13 fixed one level down. `starter()` is now
+  module scope and exported for the harness; re-clicking keeps what was typed.
+- **A source that is the branch you are on is refused in the merge's own words.** It used to
+  surface `head_view`'s "read the project itself", which answers a compare. `_source_checked`
+  holds both refusals (self-merge, current branch) for `start` and `candidates`, and says to
+  save a draft there or switch first. §7.1 and T9 now state that a branch source is its
+  parked head, unsaved changes included, with the base from its last saved draft.
+- **The demo generator no longer passes `complete=True`.** `session.apply` derives parentage
+  from the selection (§7.9, `03b2860`); the kwarg was gone and the generator raised
+  `TypeError`. Both call sites select everything tickable, so the two-parent draft the
+  generator asserts still appears — checked on a throwaway project.
+- **The generator's open merge selects its conflict before asserting `not ready`.** Since
+  `deab0c1` an unselected conflict raises no decision, so the last assertion of the build
+  failed and the demo could not be regenerated. With the selection, `seed-demo` opens the
+  merge on its `D2` — which is what `verify.md`'s checklist and the demo's own story claim.
+
+Not code, but recorded so nobody chases them: **F2 was false** (`_source_view` reads
+`view.head_view`, and `switch` parks the outgoing head, so unsaved work does arrive), **F1's
+headline was already fixed** by `ed909fc`/`c5fdb8d`, and **F3's zero-op apply is by design**
+(`tests/test_history_execute.py:93`, and Apply is disabled at zero ticks).

@@ -1103,6 +1103,55 @@ def test_a_section_conflict_takes_only_text_as_its_custom_value(sides):
     assert other["ops"] == [] and _decision(other, key)["error"]
 
 
+def test_a_field_conflict_refuses_a_custom_value_of_the_wrong_shape(sides):
+    """A typed value the field cannot hold is refused as a decision, not by SQLite.
+
+    A `dict` for a list field left the plan `ready` and the preview clean, then failed at
+    apply with `ProgrammingError: Error binding parameter 1: type 'dict' is not supported`
+    — the plan's own report of itself was wrong, and the message named nothing a person
+    could act on.
+    """
+    base, ours, theirs = sides
+    edit_entity(ours, "character", "kael", {"knowledge": ["Mine."]}, "ours")
+    edit_entity(theirs, "character", "kael", {"knowledge": ["Theirs."]}, "theirs")
+    key = "field:character:kael:knowledge#D2"
+
+    result = _typed(
+        base, ours, theirs, key, "custom", {"not": "a list"}, selection=[key.split("#")[0]]
+    )
+
+    assert result["ops"] == [] and result["ready"] is False and key in result["open"]
+    assert _decision(result, key)["error"] == "“knowledge” on a character takes a list, not dict."
+
+
+def test_a_list_field_takes_a_typed_list(sides):
+    """The check is the field's declared type, so a list is not refused for not being text."""
+    base, ours, theirs = sides
+    edit_entity(ours, "character", "kael", {"knowledge": ["Mine."]}, "ours")
+    edit_entity(theirs, "character", "kael", {"knowledge": ["Theirs."]}, "theirs")
+    key = "field:character:kael:knowledge#D2"
+
+    result = _typed(
+        base, ours, theirs, key, "custom", ["Mine.", "Theirs."], selection=[key.split("#")[0]]
+    )
+
+    assert result["ops"][0]["data"] == {"knowledge": ["Mine.", "Theirs."]}
+    assert result["ready"] is True
+
+
+def test_a_custom_answer_is_summarised_as_the_value_you_typed(sides):
+    """The summary is what the Preview and the Apply confirmation list, so it cannot say
+    "use your own" for a value that is neither side's."""
+    base, ours, theirs = sides
+    edit_entity(ours, "character", "kael", {"one_sentence": "Mine."}, "ours")
+    edit_entity(theirs, "character", "kael", {"one_sentence": "Theirs."}, "theirs")
+    key = "field:character:kael:one_sentence#D2"
+
+    result = _typed(base, ours, theirs, key, "custom", "Both.", selection=[key.split("#")[0]])
+
+    assert result["ops"][0]["summary"] == "Character “Kael”: use what you typed for one sentence"
+
+
 def test_a_changed_answer_does_not_keep_the_old_value(sides):
     base, ours, theirs = sides
     edit_entity(ours, "character", "kael", {"name": "Mine"}, "ours")

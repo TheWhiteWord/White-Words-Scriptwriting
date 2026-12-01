@@ -378,6 +378,18 @@ def test_a_head_source_that_is_the_target_is_refused(project):
         session.start(project, "main", {"kind": "branch", "id": "main"})
 
 
+def test_a_source_that_is_the_branch_you_are_on_is_refused_in_the_merges_own_words(project):
+    """`head_view`'s "read the project itself" answers a compare. A merge asked the
+    opposite question, so it says to save a draft or switch, not to read the project."""
+    store.branch_from(project, store.head_state(project)["branch"]["base_snapshot_id"], "other")
+    source = {"kind": "branch", "id": "main"}
+
+    with pytest.raises(ValueError, match="is the branch you are working on"):
+        session.start(project, "other", source)
+    with pytest.raises(ValueError, match="Save a draft there and merge that"):
+        session.candidates(project, "other", source)
+
+
 def test_an_unknown_source_is_refused(project):
     with pytest.raises(ValueError, match="No such draft"):
         session.start(project, "main", {"kind": "snapshot", "id": "s-nope"})

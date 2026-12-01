@@ -266,6 +266,31 @@ def _plan(project_path: Path, session: dict, branch: dict | None = None) -> dict
 # ─── API ───
 
 
+def _source_checked(project_path: Path, target: dict, source: dict) -> dict:
+    """The source, refused when it is the target or the branch being worked on.
+
+    A branch's head is read through `view.head_view`, which has no parked copy for the
+    CURRENT branch — its head IS `story.db` — so a merge cannot be planned from it. That
+    refusal is head_view's own sentence ("read the project itself"), written for a compare
+    or a read; a merge asked the opposite question, so it gets one about saving a draft.
+    """
+    resolved = _source_of(project_path, source)
+    if resolved["kind"] != "branch":
+        return resolved
+    if resolved["id"] == target["id"]:
+        raise ValueError(
+            f"{target['name']!r} cannot be merged into itself: it is the branch you are on."
+        )
+    branch = store.get_branch(project_path, resolved["id"])
+    if branch["is_current"]:
+        raise ValueError(
+            f"{branch['name']!r} is the branch you are working on, so it has no parked copy "
+            f"to merge from. Save a draft there and merge that, or switch to "
+            f"{target['name']!r} first and bring this branch in afterwards."
+        )
+    return resolved
+
+
 def start(
     project_path: Path, target_branch_id: str, source: dict, *, selection=None, decisions=None
 ) -> dict:
@@ -277,11 +302,7 @@ def start(
     """
     store.adopt(project_path)
     target = store.get_branch(project_path, target_branch_id)
-    resolved = _source_of(project_path, source)
-    if resolved["kind"] == "branch" and resolved["id"] == target["id"]:
-        raise ValueError(
-            f"{target['name']!r} cannot be merged into itself: it is the branch you are on."
-        )
+    resolved = _source_checked(project_path, target, source)
     session = {
         "id": None,
         "target_branch_id": target["id"],
@@ -329,11 +350,7 @@ def candidates(project_path: Path, target_branch_id: str, source: dict) -> dict:
     """
     store.adopt(project_path)
     target = store.get_branch(project_path, target_branch_id)
-    resolved = _source_of(project_path, source)
-    if resolved["kind"] == "branch" and resolved["id"] == target["id"]:
-        raise ValueError(
-            f"{target['name']!r} cannot be merged into itself: it is the branch you are on."
-        )
+    resolved = _source_checked(project_path, target, source)
     unopened = {
         "id": None,
         "target_branch_id": target["id"],

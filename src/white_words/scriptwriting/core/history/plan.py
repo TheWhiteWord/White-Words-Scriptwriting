@@ -29,7 +29,7 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
-from ..constants import PLOT_ROLES, UNIQUE_PLOT_ROLES
+from ..constants import ENTITY_SCHEMAS, PLOT_ROLES, UNIQUE_PLOT_ROLES
 from ..db import get_db
 from ..trash import restore_check
 from . import diff, refmap, fingerprint
@@ -966,7 +966,7 @@ def _emit_change(ctx: _Context, item: dict) -> None:
         data={name: value},
         summary=f"{item['type'].capitalize().replace('_', ' ')} “{ctx.label(item['id'])}”: "
         + (
-            f"use your own {name.replace('_', ' ')}"
+            f"use what you typed for {name.replace('_', ' ')}"
             if item["state"] == "conflict" and _choice(ctx, item) == "custom"
             else f"take theirs for {name.replace('_', ' ')}"
         ),
@@ -981,8 +981,14 @@ def _emit_change(ctx: _Context, item: dict) -> None:
 def _conflict_value(ctx: _Context, item: dict) -> tuple[bool, object]:
     """What a conflict writes: theirs' value, or the one typed for `custom`.
 
-    `(False, None)` when `mine` stays, or when a custom answer has no usable value, in
+    `(False, None)` when `mine` stays, or when a custom answer cannot be used, in
     which case the decision is told why and stays open.
+
+    The typed value is checked against the field's declared shape HERE, not left to the
+    executor: an unchecked one reached SQLite and came back as
+    `ProgrammingError: Error binding parameter 1: type 'dict' is not supported`, after the
+    plan had called itself ready and the preview clean. A decision that cannot be written
+    is a decision that is still open.
     """
     choice = _choice(ctx, item)
     if choice == "theirs":
@@ -990,10 +996,50 @@ def _conflict_value(ctx: _Context, item: dict) -> tuple[bool, object]:
     if choice != "custom":
         return False, None
     typed = ctx.decision(item["decision"])["value"]
-    if typed is None or (item["kind"] == "section" and not isinstance(typed, str)):
-        ctx.reject(item["decision"], "Write the value you want to keep.")
+    reason = _cannot_use(item, typed)
+    if reason:
+        ctx.reject(item["decision"], reason)
         return False, None
     return True, typed
+
+
+# The Python type each declared field `type` means. `number` takes an int as well: a
+# count typed as one is still a number, and JSON has one numeric kind.
+SHAPE_TYPE = {
+    "string": str,
+    "number": (int, float),
+    "boolean": bool,
+    "list": list,
+    "object": dict,
+}
+
+# How a refusal names the shape, in the words a person typed into the box.
+SHAPE_WORD = {
+    "string": "text",
+    "number": "a number",
+    "boolean": "true or false",
+    "list": "a list",
+    "object": "a set of keys and values",
+}
+
+
+def _cannot_use(item: dict, typed) -> str:
+    """Why a custom answer cannot be written, as a sentence for the person, or `""`."""
+    if typed is None:
+        return "Write the value you want to keep."
+    if item["kind"] == "section":
+        if isinstance(typed, str):
+            return ""
+        return "A section is prose: write it as text."
+    declared = ENTITY_SCHEMAS.get(item["type"], {}).get(item["name"], {}).get("type")
+    wanted = SHAPE_TYPE.get(declared)
+    if wanted is None or isinstance(typed, wanted):
+        return ""
+    label = item["name"].replace("_", " ")
+    return (
+        f"“{label}” on a {item['type'].replace('_', ' ')} takes "
+        f"{SHAPE_WORD[declared]}, not {type(typed).__name__}."
+    )
 
 
 def _resolve_change(ctx: _Context, item: dict, value):

@@ -351,9 +351,9 @@ def build(root, force):
     assert_true(d4["parents"] == [d2["id"]], f"Draft 4 parents {d4['parents']}")
 
     # ── the merge: a real conflict, resolved ──
-    # Merged as a SNAPSHOT, not a branch: only a saved draft can be declared complete, and
-    # complete is what records the second parent. The merge-a-branch case is the open
-    # session at the end, which is left for the reader.
+    # Merged as a SNAPSHOT, not a branch: only a saved draft can become a parent, and
+    # ticking every item is what makes the merge record one. The merge-a-branch case is
+    # the open session at the end, which is left for the reader.
     sess = session.start(project, "main", {"kind": "snapshot", "id": d3["id"]})
     plan = session.show(project, sess["id"])["plan"]
     conflicts = [i for i in plan["items"] if i.get("state") == "conflict"]
@@ -368,7 +368,7 @@ def build(root, force):
     after = session.show(project, sess["id"])["plan"]
     assert_true(after["ready"], f"not ready: {after['open']}")
     assert_true(after["ops"], "plan holds no ops")
-    out = session.apply(project, sess["id"], complete=True)
+    out = session.apply(project, sess["id"])
     assert_true(out.get("status") == "applied", f"apply: {out.get('status')}")
     assert_true(out.get("applied"), "applied nothing")
 
@@ -466,6 +466,12 @@ def build(root, force):
     plan = session.show(project, sess["id"])["plan"]
     conflicts = [i for i in plan["items"] if i.get("state") == "conflict"]
     assert_true(len(conflicts) == 1, f"open merge conflicts: {len(conflicts)}")
+    # A conflict nobody selected raises no decision (`deab0c1`), so the session has to
+    # carry the selection for the workspace to open on the decision the reader answers.
+    session.set_selection(project, sess["id"], [conflicts[0]["key"]])
+    plan = session.show(project, sess["id"])["plan"]
+    asked = [d["code"] for d in plan["decisions"]]
+    assert_true(asked == ["D2"], f"open merge decisions: {asked}")
     assert_true(not plan["ready"], "the open merge should still be waiting on a decision")
     print(f"  open merge: 1 conflict left for the reader "
           f"({conflicts[0]['key']}), branch the-ending")
@@ -474,9 +480,11 @@ def build(root, force):
 
 
 def _merge_complete(project, source_draft, label):
-    """Merge a saved draft into main and declare it complete, so it gains a parent edge.
+    """Merge a saved draft into main, ticking everything, so it records a second parent.
 
-    Complete needs a snapshot source: an unsaved head is accounted for by no draft.
+    The parent is derived from the selection, not asked for: §7.9 records the source only
+    when every tickable item was ticked, and only a snapshot source can become a parent —
+    an unsaved head is accounted for by no draft.
     """
     sess = session.start(project, "main", {"kind": "snapshot", "id": source_draft["id"]})
     plan = session.show(project, sess["id"])["plan"]
@@ -484,7 +492,7 @@ def _merge_complete(project, source_draft, label):
     assert_true(items, f"{label}: merge has nothing to bring over")
     session.set_selection(project, sess["id"], items)
     assert_true(session.show(project, sess["id"])["plan"]["ready"], f"{label}: not ready")
-    out = session.apply(project, sess["id"], complete=True)
+    out = session.apply(project, sess["id"])
     assert_true(out.get("status") == "applied" and out.get("applied"),
                 f"{label}: apply {out.get('status')}")
 
