@@ -95,3 +95,37 @@ share is the story data, not this code.
 
 `docs/` is design material and `tasks/` holds historical artefacts; the suite
 does not collect `tasks/`.
+
+## Licence
+
+White Words is free software under the **GNU Affero General Public License, version 3
+or later** (`AGPL-3.0-or-later`); the full text is in [`LICENSE`](LICENSE).
+
+    Copyright (C) 2026 TheWhiteWord
+
+    This program is free software: you can redistribute it and/or modify it
+    under the terms of the GNU Affero General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or (at your
+    option) any later version.
+
+    This program is distributed in the hope that it will be useful, but
+    WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU Affero
+    General Public License for more details.
+
+In plain words: you may use, study, change and redistribute this software, and you
+may charge money for doing so. What you may **not** do is take it closed — a fork
+you distribute, or a changed version you let people use over a network, has to
+offer its source under the same licence. That network clause is the one difference
+from the GPL: running this as a hosted service counts as distribution.
+
+Your own work stays yours. Stories, projects and databases you create with White
+Words are not covered by this licence, and nothing here claims any rights over
+them.
+
+If you want to build something on this code that the licence does not allow — a
+closed product, or a hosted service without publishing your changes — get in touch
+about a commercial licence.
+
+Contributions are accepted under the same licence, with a sign-off; see
+[`CONTRIBUTING.md`](CONTRIBUTING.md).

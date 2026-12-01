@@ -8,7 +8,14 @@ version = "0.1.0"
 description = "Story-writing environment"
 readme = "README.md"
 requires-python = ">=3.11"
-license = {text = "MIT"}
+# AGPL-3.0-or-later: free to use and change, but a distributed fork or a hosted
+# version has to publish its source (LICENSE, README § Licence). Kept in the table
+# form because the SPDX string (PEP 639) needs setuptools>=77, and the build
+# requirement below is deliberately loose enough to install an old setuptools.
+license = {text = "AGPL-3.0-or-later"}
+classifiers = [
+    "License :: OSI Approved :: GNU Affero General Public License v3 or later (AGPLv3+)",
+]
 dependencies = [
     "rapidfuzz>=3.0",
     "python-frontmatter>=1.0",
