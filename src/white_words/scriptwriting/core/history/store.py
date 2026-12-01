@@ -696,7 +696,7 @@ def record_pending_parent(
     """Declare that a complete merge has accounted for `snapshot_id` (§7.9).
 
     Only a complete merge calls this: a recorded parent means "everything in it is
-    already accounted for", so the next *Save draft* writes it as a second
+    already accounted for", so the next *Commit draft* writes it as a second
     `snapshot_parents` row and clears the column. A cherry-pick records nothing and
     its unselected changes are offered again next time.
 

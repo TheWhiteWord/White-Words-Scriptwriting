@@ -90,6 +90,32 @@ def test_show_re_derives_the_plan_from_the_row(project):
     assert shown["plan"]["ready"] is True
 
 
+def test_the_session_names_its_two_sides(project):
+    """One writer owns both sides, so the page is told what to call them (§7.5)."""
+    started = _start(project)
+
+    shown = session.show(project, started["id"])
+
+    assert shown["side_labels"] == {"target": "main", "source": SIDE_LABEL}
+    # The plan's sentences use the same words: a summary and a button must agree.
+    assert shown["plan"]["ops"][0]["summary"] == "Character “Kael”: take name from Side 1"
+
+
+def test_the_sides_fall_back_to_where_they_are_when_the_names_match(project):
+    """A draft may be labelled with the branch it came from; two "Keep main" would not do."""
+    store.switch(project, "side")
+    edit_entity(project, "character", "kael", {"name": "Kael Again"}, "side")
+    store.save_snapshot(project, "main")
+    store.switch(project, "main")
+    draft = _side(project, "main")
+
+    started = session.start(project, "main", {"kind": "snapshot", "id": draft}, selection=[NAME])
+
+    shown = session.show(project, started["id"])
+
+    assert shown["side_labels"] == {"target": "this draft", "source": "the other draft"}
+
+
 def test_a_decision_survives_the_next_call(project):
     """The reason a session exists: an answer given in one request is answered in the next."""
     edit_entity(project, "character", "mira", {"name": "Mira Ours"}, "ours")

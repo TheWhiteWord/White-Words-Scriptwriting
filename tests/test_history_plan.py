@@ -90,7 +90,7 @@ def test_changed_in_theirs_only_is_taken(sides):
             "entity_type": "character",
             "entity_id": "kael",
             "data": {"name": "Kael Renamed"},
-            "summary": "Character “Kael”: take theirs for name",
+            "summary": "Character “Kael”: take name from the other draft",
             "source": "field:character:kael:name",
         }
     ]
@@ -1508,7 +1508,24 @@ def test_a_summary_names_the_entity_and_the_field_not_their_ids(sides):
 
     [op] = plan.plan(base, ours, theirs, selection=["field:character:kael:name"])["ops"]
 
-    assert op["summary"] == "Character “Kael”: take theirs for name"
+    assert op["summary"] == "Character “Kael”: take name from the other draft"
+
+
+def test_the_summary_names_the_sides_when_the_caller_does(sides):
+    """A merge is one writer's two attempts, so the words are the branch and the draft."""
+    base, ours, theirs = sides
+    edit_entity(theirs, "character", "kael", {"name": "Kael Renamed"}, "t")
+
+    [op] = plan.plan(
+        base,
+        ours,
+        theirs,
+        selection=["field:character:kael:name"],
+        labels={"target": "alternate", "source": "Draft 7"},
+    )["ops"]
+
+    assert op["summary"] == "Character “Kael”: take name from Draft 7"
+    assert "theirs" not in op["summary"] and "mine" not in op["summary"]
 
 
 def test_the_role_release_names_the_plot_and_the_scene(sides):

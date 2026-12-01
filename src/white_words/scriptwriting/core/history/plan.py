@@ -109,6 +109,12 @@ CREATE_ORDER = (
 # container's own type comes from here.
 PARENT_TYPE = {"scene": "sequence", "sequence": "act", "act": ""}
 
+# What the two sides are called in sentences. A plan is derived from three *states*, not
+# from two people: one writer owns both, so "mine" and "theirs" say something false. The
+# caller names the sides — the target branch, and the draft or branch the changes come
+# from; these read acceptably when it does not.
+SIDE_WORDS = {"target": "this draft", "source": "the other draft"}
+
 
 # ─── entry point ────────────────────────────────────────────────────────────
 
@@ -120,13 +126,15 @@ def plan(
     *,
     selection=None,
     decisions=None,
+    labels=None,
 ) -> dict:
     """Plan bringing changes from `theirs` into the head at `ours`, through `base`.
 
     `selection` is the set of item keys to apply; nothing outside it is applied, and a
     dependency of a selected item is pulled in by §7.4's rules. `decisions` maps a
     decision key to a choice — `{"choice": …, "set_by": …}` or a bare string, which reads
-    as a user's answer.
+    as a user's answer. `labels` names the two sides in the sentences a person reads —
+    `{"target": …, "source": …}`; see `SIDE_WORDS`.
 
     Returns ``{"items", "decisions", "open", "ops", "ready", "fingerprint"}``:
 
@@ -151,13 +159,15 @@ def plan(
         trashed=trashed,
         chosen=_answers(decisions),
         wanted=set(selection or ()),
+        labels={**SIDE_WORDS, **(labels or {})},
     )
     ctx.items = _classify(ctx)
     classified = len(ctx.decisions)
     _build(ctx)
-    # A conflict nobody selected needs no answer: what stays is `mine`, which is what
-    # Apply would leave anyway. Only the decisions raised while building selected items
-    # (index `classified` onward) and the classified ones the selection reached remain.
+    # A conflict nobody selected needs no answer: what stays is the target's own value,
+    # which is what Apply would leave anyway. Only the decisions raised while building
+    # selected items (index `classified` onward) and the classified ones the selection
+    # reached remain.
     reached = {_entity_key(k) for k in ctx.wanted}
     ctx.decisions[:] = [
         d
@@ -195,7 +205,7 @@ def _entity_key(key: str) -> str:
 class _Context:
     """One plan's working state, shared by the passes so each stays small."""
 
-    def __init__(self, *, states, target, trashed, chosen, wanted):
+    def __init__(self, *, states, target, trashed, chosen, wanted, labels=None):
         self.b, self.o, self.t = (states[k] for k in ("base", "ours", "theirs"))
         self.ours_view = diff.compare_states(self.b, self.o)
         self.theirs_view = diff.compare_states(self.b, self.t)
@@ -218,6 +228,8 @@ class _Context:
         # The item key whose expansion is emitting ops right now; an op's `source`
         # defaults to it (§7.7.3's failure-to-decision mapping).
         self.source: str | None = None
+        # What the two sides are called in a sentence (see SIDE_WORDS).
+        self.labels = {**SIDE_WORDS, **(labels or {})}
 
     # ── decisions ──
 
@@ -415,10 +427,10 @@ def _touches(view: dict, entity_id: str) -> bool:
 
 def _d9_detail(ctx: _Context, entity_id: str, deleted_on: str) -> dict:
     other = "theirs" if deleted_on == "ours" else "ours"
-    where = "your side" if deleted_on == "ours" else "theirs"
-    there = "theirs" if deleted_on == "ours" else "your side"
+    where = ctx.labels["target" if deleted_on == "ours" else "source"]
+    there = ctx.labels["source" if deleted_on == "ours" else "target"]
     return {
-        "message": f"“{ctx.name('base', entity_id)}” was deleted on {where} and changed on "
+        "message": f"“{ctx.name('base', entity_id)}” was deleted in {where} and changed in "
         f"{there}.",
         "deleted_on": deleted_on,
         "changed_on": other,
@@ -968,7 +980,7 @@ def _emit_change(ctx: _Context, item: dict) -> None:
         + (
             f"use what you typed for {name.replace('_', ' ')}"
             if item["state"] == "conflict" and _choice(ctx, item) == "custom"
-            else f"take theirs for {name.replace('_', ' ')}"
+            else f"take {name.replace('_', ' ')} from {ctx.labels['source']}"
         ),
     )
     if item["kind"] == "field" and name == "sequence_id":

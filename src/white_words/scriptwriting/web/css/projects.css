@@ -9,7 +9,7 @@
 .pj-toggle { display: inline-flex; align-items: center; gap: 10px; background: none; border: 0; color: var(--foreground); font: inherit; font-size: 17px; cursor: pointer; padding: 0; text-align: left; }
 .pj-toggle:focus-visible, .pj-head .btn:focus-visible, .pj-row .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .pj-chev { width: 7px; height: 7px; border-right: 1.5px solid var(--muted-foreground); border-bottom: 1.5px solid var(--muted-foreground); transform: rotate(-45deg); transition: transform .12s; }
-.pj-card.open .pj-chev { transform: rotate(45deg); }
+.pj-card.open .pj-head .pj-chev { transform: rotate(45deg); }
 .pj-meta { flex: 1; min-width: 160px; color: var(--muted-foreground); font-size: var(--font-size-sm); }
 .pj-head .btn, .pj-row .btn, .pj-actions .btn { padding: 6px 12px; font-size: var(--font-size-sm); }
 .btn:disabled { opacity: .4; cursor: not-allowed; }
@@ -49,10 +49,20 @@
 .pj-row { display: flex; align-items: center; gap: 12px; padding: 9px 4px; border-bottom: 1px solid var(--border); border-radius: 4px; transition: background .3s; }
 .pj-row-main { flex: 1; min-width: 0; }
 .pj-row-name { font-weight: 500; }
-.pj-row-sub { color: var(--muted-foreground); font-size: var(--font-size-sm); overflow: hidden; text-overflow: ellipsis; }
+.pj-row-sub { display: block; color: var(--muted-foreground); font-size: var(--font-size-sm); overflow: hidden; text-overflow: ellipsis; }
 .pj-row-sub.changed { color: var(--c-gap); }
 .pj-row-actions { display: flex; gap: 6px; flex-shrink: 0; }
 .pj-flash { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+
+/* A branch row opens onto its own drafts, so the card is one line per branch until asked. */
+.pj-row-open { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.pj-row-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
+.pj-row-open:hover .pj-row-name { color: var(--accent); }
+.pj-row-open .pj-chev { flex-shrink: 0; }
+.pj-branch.open .pj-chev { transform: rotate(45deg); }
+.pj-branch-drafts { margin-left: 3px; padding: 2px 0 6px 22px; border-left: 2px solid var(--border); }
+.pj-branch-drafts .pj-sub { margin: 8px 0 2px; }
+.pj-branch-drafts .pj-row { padding-left: 0; }
 .pj-dlg { color: var(--muted-foreground); line-height: 1.5; }
 .pj-check { display: flex; align-items: center; gap: 8px; font-size: var(--font-size-sm); }
 

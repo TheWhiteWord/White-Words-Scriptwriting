@@ -9,29 +9,53 @@ window.DASH = window.DASH || {};
   const esc = C.esc;
   const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : /(ch|sh|s|x)$/.test(w) ? 'es' : 's');
 
-  const STATE = { take: 'changed in B', conflict: 'changed on both sides', keep: 'only changed on your side', same: 'same on both sides' };
+  // The two sides as a person named them: the branch being merged into, and the draft or
+  // branch the changes come from. One writer owns both sides, so the page never says "mine"
+  // or "theirs" — it prints the names it already shows elsewhere. The server sends them
+  // (`side_labels`); equal words fall back to a position, which also covers a payload that
+  // predates them. Two buttons reading "Keep alt" and "Take from alt" would be worse than
+  // the words being replaced, and a draft may be labelled whatever its author typed.
+  function sides(m) {
+    const sent = (m.session && m.session.side_labels) || {};
+    const target = sent.target || (m.target && m.target.name) || 'this draft';
+    const source = sent.source || String(m.sourceLabel || '').replace(/ · open draft$/, '') || 'the other draft';
+    return target.toLowerCase() === source.toLowerCase()
+      ? { t: 'this draft', s: 'the other draft' }
+      : { t: target, s: source };
+  }
+
+  // A chip's words for an item's §7.3 verdict.
+  const stateWords = (it, w) => (it.state === 'take' ? 'changed in ' + w.s
+    : it.state === 'conflict' ? 'changed in both'
+      : it.state === 'keep' ? 'only changed in ' + w.t : 'same in both');
   const TITLE = {
     D1: 'The same id was added on both sides', D2: 'Changed on both sides', D3: 'Where it goes', D4: 'Role collision',
-    D5: 'Something it needs is missing', D6: 'It is in your trash', D7: 'Order changed on both sides', D8: 'Clean up',
+    D5: 'Something it needs is missing', D6: 'It is in the trash', D7: 'Order changed in both', D8: 'Clean up',
     D9: 'Deleted on one side, edited on the other',
   };
   const OPTIONAL = { D3: 1, D5: 1, D8: 1 };
   const LABEL = {
-    mine: 'Keep mine', theirs: 'Take theirs', replace: 'Replace the old scene', proposed: 'As proposed', pick: 'Choose where…', 'keep-mine': 'Keep mine', 'take-theirs': 'Take theirs',
+    replace: 'Replace the old scene', proposed: 'As proposed', pick: 'Choose where…',
     'keep-both': 'Keep both', combine: 'Combine field by field', bring: 'Bring it along', drop: 'Leave it out', cancel: 'Skip this change',
     restore: 'Restore it', keep: 'Keep it', delete: 'Delete it',
   };
   const CUSTOM = { D2: 'Write my own', D4: 'Another role…', D7: 'Arrange it…' };
-  // Delete against edit: which side deleted decides what each answer means.
-  const D9_LABEL = {
-    ours: { 'keep-mine': 'Keep it deleted', 'take-theirs': 'Restore it, with B’s changes' },
-    theirs: { 'keep-mine': 'Keep it, with my changes', 'take-theirs': 'Delete it' },
-  };
-  const optLabel = (d, o) => {
+
+  // Delete against edit: which side deleted decides what each answer means, and the answer
+  // names the side whose version it keeps.
+  function d9Label(d, o, w) {
+    if (d.deleted_on === 'theirs') return o === 'keep-mine' ? 'Keep it, with ' + w.t + '’s changes' : 'Delete it';
+    return o === 'keep-mine' ? 'Keep it deleted' : 'Restore it, with ' + w.s + '’s changes';
+  }
+
+  function optLabel(d, o, m) {
     if (o === 'custom') return CUSTOM[d.code] || 'Write my own';
-    if (d.code === 'D9' && D9_LABEL[d.deleted_on === 'theirs' ? 'theirs' : 'ours'][o]) return D9_LABEL[d.deleted_on === 'theirs' ? 'theirs' : 'ours'][o];
+    const w = sides(m);
+    if (d.code === 'D9') return d9Label(d, o, w);
+    if (o === 'mine' || o === 'keep-mine') return 'Keep ' + w.t;
+    if (o === 'theirs' || o === 'take-theirs') return 'Take from ' + w.s;
     return LABEL[o] || o;
-  };
+  }
 
   const nameOf = (m, id) => P.nameOf(m, id);
   const selectable = (it) => it.state === 'take' || it.state === 'conflict';
@@ -67,6 +91,7 @@ window.DASH = window.DASH || {};
   // ─── decisions ───
 
   function editorHtml(d, m) {
+    const w = sides(m);
     const key = esc(d.key);
     if (d.choice === 'custom' && d.code === 'D2') {
       return '<textarea class="ef-input ef-area mg-val" data-mg="val" data-key="' + key + '" rows="' + (String(text(d.value)).split('\n').length > 3 ? 8 : 3) + '" aria-label="Your value">' + esc(text(d.value)) + '</textarea>';
@@ -79,8 +104,8 @@ window.DASH = window.DASH || {};
       const v = d.value && typeof d.value === 'object' ? d.value : {};
       const nameKey = d.theirs && d.theirs.fields && 'title' in d.theirs.fields && !('name' in d.theirs.fields) ? 'title' : 'name';
       const shown = (v.fields && v.fields[nameKey]) || ((d.theirs && d.theirs.fields && d.theirs.fields[nameKey]) || '');
-      return '<div class="mg-keepboth"><label class="ef-field"><span class="ef-label">New id for theirs</span><input class="ef-input" data-mg="val" data-part="id" data-key="' + key + '" value="' + esc(v.id || d.suggested_id || '') + '"></label>'
-        + '<label class="ef-field"><span class="ef-label">' + esc(C.keyLabel(nameKey)) + ' for theirs</span><input class="ef-input" data-mg="val" data-part="field" data-field="' + esc(nameKey) + '" data-key="' + key + '" value="' + esc(shown) + '"></label></div>';
+      return '<div class="mg-keepboth"><label class="ef-field"><span class="ef-label">New id for ' + esc(w.s) + '</span><input class="ef-input" data-mg="val" data-part="id" data-key="' + key + '" value="' + esc(v.id || d.suggested_id || '') + '"></label>'
+        + '<label class="ef-field"><span class="ef-label">' + esc(C.keyLabel(nameKey)) + ' for ' + esc(w.s) + '</span><input class="ef-input" data-mg="val" data-part="field" data-field="' + esc(nameKey) + '" data-key="' + key + '" value="' + esc(shown) + '"></label></div>';
     }
     if (d.choice === 'pick' && d.code === 'D3') {
       const v = d.value && typeof d.value === 'object' ? d.value : {};
@@ -102,17 +127,18 @@ window.DASH = window.DASH || {};
   }
 
   function sidesHtml(d, m) {
-    if (d.code === 'D2') return '<div class="cp-vals"><div class="cp-val a"><span class="mg-who">Mine</span>' + C.fmtValue(d.ours, (id) => (m.names[id] ? m.names[id].name : undefined)) + '</div><div class="cp-val b"><span class="mg-who">Theirs</span>' + C.fmtValue(d.theirs, (id) => (m.names[id] ? m.names[id].name : undefined)) + '</div></div>';
+    const w = sides(m);
+    if (d.code === 'D2') return '<div class="cp-vals"><div class="cp-val a"><span class="mg-who">' + esc(w.t) + '</span>' + C.fmtValue(d.ours, (id) => (m.names[id] ? m.names[id].name : undefined)) + '</div><div class="cp-val b"><span class="mg-who">' + esc(w.s) + '</span>' + C.fmtValue(d.theirs, (id) => (m.names[id] ? m.names[id].name : undefined)) + '</div></div>';
     if (d.code === 'D1') {
       const f = (e) => (e && e.fields && (e.fields.name || e.fields.title)) || (e && e.id) || '';
-      return '<div class="cp-vals"><div class="cp-val a"><span class="mg-who">Mine</span>' + esc(f(d.ours)) + '</div><div class="cp-val b"><span class="mg-who">Theirs</span>' + esc(f(d.theirs)) + '</div></div>';
+      return '<div class="cp-vals"><div class="cp-val a"><span class="mg-who">' + esc(w.t) + '</span>' + esc(f(d.ours)) + '</div><div class="cp-val b"><span class="mg-who">' + esc(w.s) + '</span>' + esc(f(d.theirs)) + '</div></div>';
     }
     if (d.code === 'D4' && d.holder) {
       return '<div class="cp-hint">Currently on “' + esc(d.holder.name) + '”.'
         + (d.choice === 'replace' && d.set_by !== 'default' ? ' It goes to the trash (you can restore it) and this scene takes its place in the sequence.' : '') + '</div>';
     }
     if (d.code === 'D7') return P.orderRow(String(d.item).slice('order:'.length), { a: d.ours, b: d.theirs }, m);
-    if (d.code === 'D9') return '<div class="cp-hint">Deleted ' + (d.deleted_on === 'theirs' ? 'in B' : 'on your side') + ', changed ' + (d.deleted_on === 'theirs' ? 'on your side' : 'in B') + '.</div>';
+    if (d.code === 'D9') return '<div class="cp-hint">Deleted in ' + esc(d.deleted_on === 'theirs' ? w.s : w.t) + ', changed in ' + esc(d.deleted_on === 'theirs' ? w.t : w.s) + '.</div>';
     return '';
   }
 
@@ -126,11 +152,11 @@ window.DASH = window.DASH || {};
           : mine ? '<span class="pj-chip current">answered</span>' : '<span class="pj-chip">default applies</span>';
     const options = d.superseded ? '' : d.options.map((o) => {
       const on = (mine || suggested) && d.choice === o;
-      return '<button class="mg-opt' + (on ? ' on' : '') + '" data-mg="choose" data-key="' + esc(d.key) + '" data-choice="' + esc(o) + '" aria-pressed="' + on + '">' + esc(optLabel(d, o)) + '</button>';
+      return '<button class="mg-opt' + (on ? ' on' : '') + '" data-mg="choose" data-key="' + esc(d.key) + '" data-choice="' + esc(o) + '" aria-pressed="' + on + '">' + esc(optLabel(d, o, m)) + '</button>';
     }).join('');
     return '<section class="mg-decision' + (d.error || open ? ' open' : '') + '" data-decision="' + esc(d.key) + '"><header class="cp-sum"><span class="cp-name">' + esc(TITLE[d.code] || d.kind) + '</span><span class="cp-type">' + esc(subject(d.item, m)) + '</span>' + badge + '</header>'
       + '<div class="cp-body"><p class="mg-msg">' + esc(d.message || '') + '</p>' + sidesHtml(d, m)
-      + (suggested ? '<div class="mg-suggest">Hermes suggests “' + esc(optLabel(d, d.choice)) + '”. <button class="btn btn-primary" data-mg="accept" data-key="' + esc(d.key) + '">Accept</button></div>' : '')
+      + (suggested ? '<div class="mg-suggest">Hermes suggests “' + esc(optLabel(d, d.choice, m)) + '”. <button class="btn btn-primary" data-mg="accept" data-key="' + esc(d.key) + '">Accept</button></div>' : '')
       + (options ? '<div class="mg-opts" role="group" aria-label="Your choice">' + options + '</div>' : '')
       + (d.superseded ? '' : editorHtml(d, m))
       + (d.error ? '<p class="mg-error" role="alert">' + esc(d.error) + '</p>' : '')
@@ -150,9 +176,10 @@ window.DASH = window.DASH || {};
   }
 
   function valuesHtml(it, m) {
+    const w = sides(m);
     if (it.kind === 'entity') {
       const clash = String(it.decision || '').split('#')[1];
-      const what = it.deletes ? 'Deleted in B.' : clash === 'D9' ? 'You deleted it and B changed it: decide below.' : clash === 'D1' ? 'Both sides added it: decide below.' : it.in_trash ? 'It is in your trash.' : 'New in B; it comes with what it needs.';
+      const what = it.deletes ? 'Deleted in ' + w.s + '.' : clash === 'D9' ? 'Deleted in ' + w.t + ' and changed in ' + w.s + ': decide below.' : clash === 'D1' ? 'Added in both: decide below.' : it.in_trash ? 'It is in the trash.' : 'New in ' + w.s + '; it comes with what it needs.';
       return '<div class="cp-hint">' + esc(what) + '</div>';
     }
     const v = pairOf(it, m);
@@ -163,16 +190,17 @@ window.DASH = window.DASH || {};
   }
 
   function itemRow(it, m) {
+    const w = sides(m);
     const on = m.selected.has(it.key);
     const can = selectable(it);
     const what = it.kind === 'entity' ? (it.deletes ? 'Delete' : 'Bring') + ' this ' + C.typeWord(it.type) : it.kind === 'order' ? 'Order' : C.keyLabel(it.name);
     const clash = String(it.decision || '').split('#')[1];
     const stateText = it.kind === 'entity'
-      ? (it.deletes ? 'deleted in B' : clash === 'D9' ? 'deleted here, changed in B' : clash === 'D1' ? 'added on both sides' : it.in_trash ? 'in your trash' : 'new in B')
-      : STATE[it.state] || it.state;
+      ? (it.deletes ? 'deleted in ' + w.s : clash === 'D9' ? 'deleted in ' + w.t + ', changed in ' + w.s : clash === 'D1' ? 'added in both' : it.in_trash ? 'in the trash' : 'new in ' + w.s)
+      : stateWords(it, w);
     return '<div class="mg-item ' + it.state + '" data-item="' + esc(it.key) + '"><label class="mg-tick"><input type="checkbox" data-mg="tick" data-key="' + esc(it.key) + '"' + (on ? ' checked' : '') + (can ? '' : ' disabled') + ' aria-label="Bring ' + esc(subject(it.key, m)) + '">'
       + '<span class="mg-what">' + esc(what) + '</span></label><span class="cp-chip st-' + (it.state === 'conflict' ? 'changed' : it.state === 'take' ? 'added' : 'removed') + '">' + esc(stateText) + '</span>'
-      + (can || it.state === 'keep' ? '<div class="mg-vals">' + (it.state === 'keep' ? '<div class="cp-hint">Nothing to bring: only your side changed it.</div>' : valuesHtml(it, m)) + '</div>' : '') + '</div>';
+      + (can || it.state === 'keep' ? '<div class="mg-vals">' + (it.state === 'keep' ? '<div class="cp-hint">Nothing to bring: only ' + esc(w.t) + ' changed it.</div>' : valuesHtml(it, m)) + '</div>' : '') + '</div>';
   }
 
   function groups(m) {
@@ -185,8 +213,9 @@ window.DASH = window.DASH || {};
   }
 
   function changesBody(m) {
+    const w = sides(m);
     const gs = groups(m);
-    if (!gs.length) return '<p class="pj-empty">There is nothing to bring from B: every difference is on your side only.</p>';
+    if (!gs.length) return '<p class="pj-empty">There is nothing to bring from ' + esc(w.s) + ': every difference is only in ' + esc(w.t) + '.</p>';
     return gs.map((g) => {
       const can = g.items.filter(selectable);
       const picked = can.filter((it) => m.selected.has(it.key)).length;
@@ -206,6 +235,7 @@ window.DASH = window.DASH || {};
   }
 
   function scriptBody(m) {
+    const w = sides(m);
     const rows = (m.diff.script || []).filter((r) => r.status !== 'unchanged');
     if (!rows.length) return '<p class="pj-empty">No scene differs.</p>';
     return rows.map((r) => {
@@ -214,7 +244,7 @@ window.DASH = window.DASH || {};
       const state = !keys.length ? '' : picked === keys.length ? ' checked' : picked ? ' data-partial="1"' : '';
       const body = r.status === 'moved' && (r.text || {}).a === (r.text || {}).b ? '' : P.screenplayDiff(r);
       return '<section class="cp-scene" data-scene="' + esc(r.id) + '"><header class="cp-sum"><label class="mg-tick"><input type="checkbox" data-mg="scene" data-id="' + esc(r.id) + '"' + state + (keys.length ? '' : ' disabled') + ' aria-label="Bring ' + esc(nameOf(m, r.id)) + '"><span class="cp-chip st-' + r.status + '">' + r.status + '</span><span class="cp-name">' + esc(nameOf(m, r.id)) + '</span></label>'
-        + '<span class="cp-note">' + esc(P.numberText(r) + (keys.length ? '' : ' · only changed on your side')) + '</span></header>' + body + '</section>';
+        + '<span class="cp-note">' + esc(P.numberText(r) + (keys.length ? '' : ' · only changed in ' + w.t)) + '</span></header>' + body + '</section>';
     }).join('');
   }
 
@@ -229,6 +259,7 @@ window.DASH = window.DASH || {};
   }
 
   function html(m) {
+    const w = sides(m);
     const closed = m.session && m.session.status && m.session.status !== 'open' && !m.result;
     if (closed) {
       return '<div class="pj-inner dr"><header class="dr-head"><a class="btn" href="#/">← Projects</a><h1>This merge is closed</h1></header>'
@@ -241,7 +272,7 @@ window.DASH = window.DASH || {};
       const recorded = Array.isArray(m.result.parents) && m.result.parents.length > 0;
       return '<div class="pj-inner dr"><header class="dr-head"><h1>Merge applied</h1><span class="pj-chip st-added">into ' + esc(m.target.name) + '</span></header>'
         + '<p>' + esc(plural(m.result.ops_applied != null ? m.result.ops_applied : (m.plan.ops || []).length, 'change')) + ' brought from ' + esc(m.sourceLabel) + (recorded ? ', recorded as a complete merge.' : '.') + '</p>'
-        + '<p class="cp-hint">' + (recorded ? 'The next draft you save on ' + esc(m.target.name) + ' will record this merge in its history.' : 'What you left out is still offered next time.') + '</p>'
+        + '<p class="cp-hint">' + (recorded ? 'The next draft you commit on ' + esc(m.target.name) + ' will record this merge in its history.' : 'What you left out is still offered next time.') + '</p>'
         + '<div class="mg-bar"><a class="btn btn-primary" href="#/" data-mg="done">Back to drafts</a></div></div>';
     }
     const plan = m.plan;
@@ -257,10 +288,10 @@ window.DASH = window.DASH || {};
     return '<div class="pj-inner dr"><header class="dr-head"><a class="btn" href="#/">← Projects</a><h1>Merge into ' + esc(m.target.name) + '</h1><span class="pj-chip">from ' + esc(m.sourceLabel) + '</span></header>'
       + (m.stale ? '<div class="mg-banner" role="alert">The branch changed after this plan was made. <button class="cp-link" data-mg="replan">Refresh the plan</button></div>' : '')
       + (m.imprecise ? '<div class="mg-banner">These drafts share more than one common ancestor, so the merge may show more clashes than it needs to.</div>' : '')
-      + '<p class="cp-summary">' + esc(plural(take, 'change') + ' can be brought' + (conflicts ? ', ' + conflicts + (conflicts === 1 ? ' of them clashes' : ' of them clash') + ' with yours' : '') + (kept ? ' · ' + kept + ' only on your side' : '')) + '</p>'
+      + '<p class="cp-summary">' + esc(plural(take, 'change') + ' can be brought' + (conflicts ? ', ' + conflicts + (conflicts === 1 ? ' of them clashes' : ' of them clash') + ' with ' + w.t : '') + (kept ? ' · ' + kept + ' only in ' + w.t : '')) + '</p>'
       + decisions
       + '<div class="dr-tabs" role="tablist">' + tab('changes', 'Changes') + tab('script', 'Script') + '</div>'
-      + (m.tab === 'changes' ? (kept ? '<label class="cp-same"><input type="checkbox" data-mg="kept"' + (m.showKept ? ' checked' : '') + '> Show the ' + plural(kept, 'change') + ' that only exist on your side</label>' : '') + changesBody(m) : scriptBody(m))
+      + (m.tab === 'changes' ? (kept ? '<label class="cp-same"><input type="checkbox" data-mg="kept"' + (m.showKept ? ' checked' : '') + '> Show the ' + plural(kept, 'change') + ' that only exist in ' + esc(w.t) + '</label>' : '') + changesBody(m) : scriptBody(m))
       + '<div class="mg-footer"><span class="cp-hint">' + esc(picked ? plural(picked, 'item') + ' ticked' : '') + (blocked ? ' · ' + esc(blocked) : '') + '</span><span class="sp"></span>'
       + '<button class="btn" data-mg="discard">Discard</button><button class="btn" data-mg="preview"' + (picked ? '' : ' disabled') + '>Preview</button>'
       + '<button class="btn btn-primary" data-mg="apply"' + (picked && !open && !m.stale ? '' : ' disabled') + '>Apply merge…</button></div>'
@@ -277,7 +308,7 @@ window.DASH = window.DASH || {};
     return '<ul class="mg-ops">' + ops + '</ul>'
       + '<p class="cp-hint">Before anything changes, “' + esc(m.target.name) + '” is saved as “Before merge from ' + esc(m.sourceLabel) + '”, so you can go back to it.</p>'
       + '<p class="cp-hint">' + (whole
-        ? 'Everything in ' + esc(m.sourceLabel) + ' you could tick is ticked, so ' + esc(m.target.name) + ' records this merge: the next draft you save there gets it as a second parent.'
+        ? 'Everything in ' + esc(m.sourceLabel) + ' you could tick is ticked, so ' + esc(m.target.name) + ' records this merge: the next draft you commit there gets it as a second parent.'
         : saved
           ? 'What you did not tick stays on offer next time, and ' + esc(m.target.name) + ' does not record this as a whole merge.'
           : esc(m.sourceLabel) + ' is an open draft, which keeps changing, so nothing can be recorded as handled: what you did not tick stays on offer next time.')

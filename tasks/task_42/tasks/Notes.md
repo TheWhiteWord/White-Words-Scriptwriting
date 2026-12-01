@@ -1458,3 +1458,200 @@ Not code, but recorded so nobody chases them: **F2 was false** (`_source_view` r
 `view.head_view`, and `switch` parks the outgoing head, so unsaved work does arrive), **F1's
 headline was already fixed** by `ed909fc`/`c5fdb8d`, and **F3's zero-op apply is by design**
 (`tests/test_history_execute.py:93`, and Apply is disabled at zero ticks).
+
+---
+
+## Refinement — switch without leaving the projects page
+
+The row of a branch that is not current offered only "Switch and open", which lands in the
+writing view. Setting up a merge needs the target branch *current*, so reaching that point
+meant a round trip: switch, land in the writing view, come back to Projects, re-open the
+card, then Compare. A second button now switches and stays.
+
+- **Two actions, two labels.** `switch` ("Switch and open", primary, unchanged) and
+  `switch-here` ("Switch", plain), both carrying `data-slug`, `data-id` and `data-name`
+  (the toast names the branch, so the name has to travel with the button). Their `title`
+  says which is which. The current branch keeps "Open" alone — there is nothing to switch
+  to — so `switch-here` appears exactly on the non-current rows.
+- **No confirmation dialog.** `store.switch` parks the live database as the outgoing
+  branch's head, so unsaved work is not lost (the task-43 re-check says the same). A
+  refusal is the open-staged-drafts one, which only the server can word, so it arrives as
+  the server's sentence in a toast.
+- **Feedback without a reload.** `switchBranch(..., open=false)` toasts
+  `Switched to “<name>”.`, then `refresh(slug)` re-reads the project list (whose
+  `current_branch` moved) and that card's history, and `flash('branch:<id>')` marks the row
+  that just became current. The card stays open and the graph keeps its scroll position.
+- **The harness pins it** (five checks): the non-current row carries both buttons and the
+  current one carries neither, `switch-here` carries slug/id/name, the titles differ, and
+  the two `switch` families are not confused — `data-act="switch"` must still match once,
+  since `switch-here` is a different `data-act`.
+- The same round trip exists for Rename and Delete on a parked branch; both already work
+  from this page, so switching in place closes the last gap of that kind.
+
+## Refinement — a compare opens on the side a merge can go into
+
+Every Compare link put the *current* branch on B: the current row showed
+`A = snapshot:<its base>`, `B = branch:<current>`; a parked branch's row showed
+`A = branch:<that>`, `B = branch:<current>`; a saved draft's row showed
+`A = snapshot:<that>`, `B = branch:<current>`. Yet only A can be merged into — the bar is
+drawn from `m.a` being a `branch:` ref — so each of the three opened one swap away from the
+comparison the page exists for, and the parked-branch row opened a merge into a branch the
+user was not on.
+
+The rule is now stated once, above `branchRows`: **A is the current branch's open draft, B
+is the row that was clicked** — the clicked branch's open draft, or the current branch's own
+last saved draft when the row is the current branch, or the saved draft itself. Nothing else
+moved: `compare.js` still reads A/B as before, still draws the bar only when A is a branch,
+still asks `/merges/candidates` with `target=A` and `source=B`, and the ⇄ button still swaps.
+`/diff` and `/merges/candidates` already take either ref kind on either side, and the route
+tests already use `target=<current branch>` with a snapshot source, so no server change.
+
+Consequences worth knowing:
+- The summary and the A/B column headings are unchanged in kind, but they now read the other
+  way round: "nothing to bring from Draft 2" means the *saved* draft has nothing the open one
+  lacks, which is the question a merge asks.
+- A parked branch's row now compares *into* the current branch (`Merge <parked> into
+  <current>`), which is the direction that applies into the live database. Merging into a
+  parked branch is still possible — it is what the picker can still express — but it is no
+  longer the default.
+- A saved draft is compared against the current branch even when it was saved on another
+  branch. The row says nothing about which branch's open draft A is; the picker's option
+  labels ("<branch> (current) · open draft") are where that is visible.
+- The merge bar's "choose that branch's open draft as A" hint is now reachable only by
+  swapping by hand. It stays: it is the sentence for the state it describes.
+
+The harness's three link checks were rewritten to the new order and say why (`a compare opens
+on the current branch, so a merge needs no swap`); the other 186 checks, including the merge
+bar's states, are untouched and still pass.
+
+## Refinement — the draft action is "Commit draft", not "Save draft"
+
+"Save draft" reads as "your work is unsaved until you press this". It is not: every edit is
+written to the open draft's database as it happens, and the button freezes that state into a
+new draft nothing can change afterwards. The action is a commit, so it is now labelled one.
+
+Renamed (the action, on both surfaces that offer it):
+- `draft-chip.js` — `Commit draft` in every view header, `Commit first draft` when the project
+  has no history yet.
+- `projects.js` — the same two labels on the projects card, and the hint now says what the
+  button does rather than what happens to your text: "Commits the open draft of <branch> as a
+  new draft — your work is already in it." The no-history sentence follows ("Committing one
+  records the project as it is now…").
+- `history-dialogs.js` — the shared dialog's kicker, title ("Commit “<branch>” as a draft" /
+  "Commit the first draft"), confirm button and toast (`Committed “Draft 3”.`). One dialog, so
+  both surfaces change together. It also gained the one sentence that answers the doubt at the
+  moment it lands — "Your work is already in this draft. Committing keeps a copy of it that you
+  can branch from, compare and merge." — because the chip's dialog has no hint line under it.
+- `merge.js` — the two sentences that tell the reader what to do next ("The next draft you
+  commit on <branch> will record this merge…", "…the next draft you commit there gets it as a
+  second parent").
+- `core/history/store.py` — `record_pending_parent`'s docstring named the button (`*Save
+  draft*`); it names it as `*Commit draft*`.
+
+Left as it is, on purpose:
+- **State words, not the action**: "No drafts saved yet" and "saved <when>" in the project
+  meta, the compare picker's "Saved drafts" group (paired with "Open drafts"), and the
+  apply dialog's "is saved as “Before merge from X”" — that last one is the server's own
+  draft, made for you. Renaming these changes what the picker's groups *mean*, which is a
+  separate decision.
+- **Identifiers**: `POST /snapshots`, `data-act="save"`, `data-dc="save"`, `saveDraft()`.
+  Nothing on the wire or in the DOM changed, so no route, tool or test elsewhere moved.
+- **The other saves in the app are saves**: the script editor's "Save script", the entity
+  form's "Confirm and save", the reorder toast. Those write the live draft; there is
+  nothing to freeze.
+
+Six harness checks guard the wording: neither the projects card nor the chip may say
+"Save draft"/"Save first draft" again, the card must keep the "already in it" hint, and four
+checks on the shared dialog (stubbed `efDialog`, options read) pin its kicker, both titles,
+the sentence about the work already being there, and that no word of it says "save".
+`tests/projects_harness.js` now requires `history-dialogs.js`; it had not needed it before,
+because `projects.js` only reaches for it below its `document` guard.
+
+## Refinement — each branch's drafts sit behind it, not in one long list
+
+The card drew the branches and then *every* draft in one flat list, each row tagged with the
+branch it came from: a wall of rows, and a chip repeating what the list above it already said.
+A branch is now a disclosure, and the draft list has no top-level existence at all.
+
+- **The branch row is the control.** `<button class="pj-row-open" data-act="toggle-drafts">`
+  carrying `data-slug`/`data-id`, `aria-expanded` and `aria-controls="pj-drafts-<slug>-<branch>"`.
+  Its content is spans only — a `button` may not contain a `div` — so `.pj-row-main` and
+  `.pj-row-sub` became spans and the sub-line took `display: block`. The chevron reuses
+  `.pj-chev`; the head rule was narrowed to `.pj-card.open .pj-head .pj-chev`, or it would have
+  rotated every branch chevron in an open card (it matches descendants, and branches are ones).
+- **What a branch row says** — name, `current` chip, a count chip (`1 draft` / `no drafts`) so
+  the fold is worth opening, and the old `Open draft: N changes since …` line. Its actions are
+  unchanged: Open, Switch and open, Switch, Read, Compare, Rename, Delete.
+- **The expanded body** is `<h4 class="pj-sub">Drafts</h4>` then that branch's rows, indented on
+  a left rail. Order is unchanged by construction: one `s.snapshots.slice().reverse()` list,
+  filtered by `branch_id`, so the relative order is the same list the flat version reversed.
+  Rows keep label, time, note and Read / Compare / Branch from here / Delete; the branch chip is
+  gone, because the row they sit under says which branch they are.
+- **State** lives in `S.state[slug].drafts = {branchId: true}`, flipped by the `toggle-drafts`
+  action and re-rendered — no refetch, since the drafts are already in the payload. **Nothing
+  starts open**: the folded card is the point of the change.
+- **Drafts from a deleted branch** have no row to sit under (a branch's drafts keep its
+  `branch_id` after the branch goes, if something still reaches them), so they keep a heading of
+  their own at the end — `Drafts from deleted branches` — always visible, never folded. That is
+  the one flat list left, and the reason `draftRows` survives, as `draftRow`.
+- **A graph node can no longer flash a row it cannot see.** Clicking a draft node used to
+  highlight its row; the row may now be folded away, so `revealDraft` opens that branch first
+  (from the history already loaded) and then flashes.
+
+`projects.css` gained `.pj-row-open` (the button reset, focus ring, hover), `.pj-branch.open
+.pj-chev`, `.pj-branch-drafts` (left rail and indent) and `.pj-row-sub { display: block }`.
+
+Harness: `open()` now expands every branch, since its checks are about the rows and their order,
+and `shut()` is the folded card. Eight checks are new: nothing folded away is drawn and every
+toggle says `aria-expanded="false"`; the count chips read `1 draft` / `2 drafts`; the toggle
+carries slug, id and the `aria-controls` that matches the body's id; opening one branch draws
+only its own drafts; the `Drafts` heading appears exactly once, inside that body; a draft row no
+longer repeats its branch; a branch with no drafts of its own says so and is chipped `no
+drafts`; and an orphan draft stays visible under its own heading while every branch is closed.
+
+Not covered by the harness (it has no DOM): the click that flips the fold, `revealDraft`, and
+all of the layout — the rail, the chevron, the row height where the actions wrap. A browser
+look is owed on those.
+
+## Refinement — a merge names its two sides; nothing is "mine" or "theirs"
+
+The merge was built on the git convention: `ours` and `theirs`, **Mine** and **Theirs**. That
+convention assumes two people. Here there is one writer, so both sides are theirs, and "mine"
+names an author who is not the person reading. The page now prints the two sides' own names.
+
+- **The words are a plan input.** `plan.SIDE_WORDS` holds the fallback (`this draft` /
+  `the other draft`); `plan.plan(..., labels=…)` takes `{"target", "source"}` from the caller.
+  Two sentences use them: D9's message — `“X” was deleted in alt and changed in Draft 7` — and
+  a field op's summary — `take name from Draft 7`, which was `take theirs for name`. They are
+  the strings Preview and the Apply list show, so a button and an op cannot disagree.
+- **Computed once, server-side.** `session._side_labels(project, session, branch)` returns the
+  target branch's name and the source's *short* name — a branch's name, or a draft's label, not
+  `lion-arc · open draft`, which does not fit in a button. `show()` returns it as `side_labels`;
+  `merge.js` prints it and keeps its own derivation only as a fallback for a payload without it.
+- **The collision guard.** A draft is labelled with whatever its author typed, the branch's own
+  name included, which would put the same word on both sides — `Keep alt` / `Take from alt`.
+  Equal (case-folded) or empty names fall back to `SIDE_WORDS`. Pinned by
+  `test_the_sides_fall_back_to_where_they_are_when_the_names_match`.
+- **`merge.js` has one helper, `sides(m)`**, and every label goes through it: option labels
+  (`Keep alt` / `Take from Draft 7`), D9's two answers (`Keep it, with alt’s changes` /
+  `Restore it, with Draft 7’s changes`), D1's `New id for <source>`, both value-column headings,
+  the item chips (`changed in Draft 7`, `only changed in alt`, `changed in both`, `same in
+  both`), the entity hints (`New in Draft 7`, `Deleted in alt and changed in Draft 7`, `in the
+  trash`), the empty list, the summary, the kept-changes toggle and the script tab's note.
+  `optLabel` grew an `m` argument for it; `STATE` became `stateWords`.
+- **Nothing on the wire moved.** Option keys stay `mine`, `theirs`, `keep-mine`, `take-theirs`,
+  and plan keys stay `ours`/`theirs`: they are stored in a session's `decisions`, so renaming
+  them would invalidate every open merge and rewrite the agent contract for a cosmetic win.
+
+Left alone on purpose: **`compare.js` still says A and B**, because on that page A and B are its
+own two pickers. The script editor's stale-save banner ("Keep mine — overwrite") is a different
+conflict — your unsaved text against the database — and there "mine" is true.
+
+Tests: two in `test_history_plan` (the summary's new fallback, and one that passes labels and
+asserts the summary uses them), two in `test_history_session` (`side_labels`, and the equal-names
+fallback at the session boundary), four rewritten and three new harness checks — the server's
+words win, equal names fall back, and no HTML the merge page can draw contains `mine`, `theirs`,
+`your side` or `in B` outside a data attribute.
+
+Spec: §7.3's outcome sentence and §7.5's D1/D2/D4/D7 now cite the option keys as wire values and
+say the page names the sides; §12 gained the vocabulary bullet, including the collision rule.

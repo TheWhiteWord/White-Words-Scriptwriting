@@ -1,7 +1,7 @@
 window.DASH = window.DASH || {};
 
 // The draft chip: in every view's header, which branch and draft the project is on, how
-// far it has moved since, and a Save draft button. Clicking the chip goes to the projects
+// far it has moved since, and a Commit draft button. Clicking the chip goes to the projects
 // page with this project's history open. `render` is pure; the rest keeps the chip true.
 (function (D) {
   const esc = (s) => String(s == null ? '' : s)
@@ -12,13 +12,13 @@ window.DASH = window.DASH || {};
     const go = ' data-dc="projects" title="Open the projects page: drafts, branches and history"';
     if (!st.branch_count) {
       return '<button class="dc-chip none"' + go + '>No drafts yet</button>'
-        + '<button class="btn dc-save" data-dc="save">Save first draft</button>';
+        + '<button class="btn dc-save" data-dc="save">Commit first draft</button>';
     }
     const n = st.changes_since_save || 0;
     const where = st.current_branch + ' · ' + st.current_draft;
     const label = n ? where + ' · ' + n + (n === 1 ? ' change' : ' changes') : where;
     return '<button class="dc-chip' + (n ? ' changed' : '') + '"' + go + ' aria-label="Draft: ' + esc(label) + '">' + esc(label) + '</button>'
-      + '<button class="btn dc-save" data-dc="save"' + (n ? '' : ' disabled title="Nothing has changed since ' + esc(st.current_draft) + '."') + '>Save draft</button>';
+      + '<button class="btn dc-save" data-dc="save"' + (n ? '' : ' disabled title="Nothing has changed since ' + esc(st.current_draft) + '."') + '>Commit draft</button>';
   }
 
   D.draftChip = { render };

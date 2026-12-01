@@ -19,17 +19,19 @@ window.DASH = window.DASH || {};
     return true;
   }
 
-  // Save the current branch's open draft. `next` is the number an unnamed draft gets.
+  // Commit the current branch's open draft: freeze it as a new draft. `next` is the
+  // number an unnamed draft gets.
   function saveDraft(o) {
     const d = D.efDialog({
-      kicker: 'Save draft', title: o.branchName ? 'Save “' + o.branchName + '” as a draft' : 'Save the first draft', confirm: 'Save draft',
+      kicker: 'Commit draft', title: o.branchName ? 'Commit “' + o.branchName + '” as a draft' : 'Commit the first draft', confirm: 'Commit draft',
       bodyHtml: field('Name', '<input class="ef-input" data-f="label" maxlength="80" placeholder="Draft ' + esc(o.next) + '">', 'Optional.')
-        + field('Note', '<textarea class="ef-input ef-area" data-f="note" rows="3" placeholder="What is this version for?"></textarea>'),
+        + field('Note', '<textarea class="ef-input ef-area" data-f="note" rows="3" placeholder="What is this version for?"></textarea>')
+        + '<p class="ef-sub">Your work is already in this draft. Committing keeps a copy of it that you can branch from, compare and merge.</p>',
       onConfirm: async (dlg) => {
         let saved;
         if (await attempt(dlg, async () => { saved = await D.historyApi(o.slug, 'POST', '/snapshots', { label: val(dlg, 'label') || null, note: val(dlg, 'note') }); })) {
           dlg.close();
-          toast('Saved “' + saved.label + '”.');
+          toast('Committed “' + saved.label + '”.');
           if (o.onSaved) o.onSaved(saved);
         }
       },

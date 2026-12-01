@@ -37,60 +37,86 @@ window.DASH = window.DASH || {};
   const btn = (act, label, attrs, cls) => '<button class="btn ' + (cls || '') + '" data-act="' + act + '"' + (attrs || '') + '>' + esc(label) + '</button>';
   const attr = (k, v) => ' data-' + k + '="' + esc(v) + '"';
 
-  function branchRows(slug, s) {
+  const domId = (s) => String(s).replace(/[^a-z0-9_-]/gi, '_');
+
+  function draftRow(slug, d, cur, pinned, now) {
+    return '<div class="pj-row pj-draft" data-row="snapshot:' + esc(d.id) + '">'
+      + '<div class="pj-row-main"><span class="pj-row-name">' + esc(d.label) + '</span>'
+      + '<div class="pj-row-sub">' + esc(ago(d.created_at, now)) + (d.note ? ' · ' + esc(d.note) : '') + '</div></div>'
+      + '<div class="pj-row-actions">'
+      + link({ kind: 'read', slug, ref: 'snapshot:' + d.id }, 'Read')
+      + link({ kind: 'compare', slug, a: 'branch:' + (cur ? cur.id : ''), b: 'snapshot:' + d.id }, 'Compare')
+      + btn('branch', 'Branch from here', attr('slug', slug) + attr('id', d.id) + attr('name', d.label))
+      + btn('delete-draft', 'Delete', attr('slug', slug) + attr('id', d.id) + attr('name', d.label) + (pinned ? ' disabled title="' + esc('Where the open draft of ' + pinned + ' starts.') + '"' : ''))
+      + '</div></div>';
+  }
+
+  // A branch row is a disclosure: its drafts are drawn only once it is open, so the card reads
+  // as one line per branch instead of a list of every draft the project has ever had. The
+  // expanded body keeps the old order (newest first) and the old actions on every draft.
+  //
+  // A compare opens on A = the current branch's open draft, because that is the only side a
+  // merge can go into: the bar then offers "Merge B into <current>" without a swap first.
+  // B is whatever the row is — the clicked branch's open draft, the current branch's own
+  // last saved draft when the row is the current branch, or the saved draft itself.
+  function branchRows(slug, s, o) {
     const cur = s.branches.find((b) => b.is_current);
     const baseLabel = {};
     s.snapshots.forEach((d) => { baseLabel[d.id] = d.label; });
     return s.branches.map((b) => {
       const h = (s.head || {})[b.id] || {};
       const state = h.changed ? plural(h.changes, 'change') + ' since ' + (baseLabel[b.base_snapshot_id] || 'its draft') : 'no changes since ' + (baseLabel[b.base_snapshot_id] || 'its draft');
-      return '<div class="pj-row" data-row="branch:' + esc(b.id) + '">'
-        + '<div class="pj-row-main"><span class="pj-row-name">' + esc(b.name) + '</span>'
+      const list = o.drafts.filter((d) => d.branch_id === b.id);
+      const isOpen = !!o.expanded[b.id];
+      const bodyId = 'pj-drafts-' + domId(slug) + '-' + domId(b.id);
+      const pinned = (d) => o.baseOf[d.id];
+      return '<div class="pj-row pj-branch' + (isOpen ? ' open' : '') + '" data-row="branch:' + esc(b.id) + '">'
+        + '<button class="pj-row-open" data-act="toggle-drafts"' + attr('slug', slug) + attr('id', b.id) + ' aria-expanded="' + isOpen + '" aria-controls="' + bodyId + '">'
+        + '<span class="pj-chev" aria-hidden="true"></span>'
+        + '<span class="pj-row-main"><span class="pj-row-name">' + esc(b.name) + '</span>'
         + (b.is_current ? ' <span class="pj-chip current">current</span>' : '')
-        + '<div class="pj-row-sub' + (h.changed ? ' changed' : '') + '">Open draft: ' + esc(state) + '</div></div>'
+        + ' <span class="pj-chip">' + esc(list.length ? plural(list.length, 'draft') : 'no drafts') + '</span>'
+        + '<span class="pj-row-sub' + (h.changed ? ' changed' : '') + '">Open draft: ' + esc(state) + '</span></span></button>'
         + '<div class="pj-row-actions">'
-        + (b.is_current ? btn('open', 'Open', attr('slug', slug), 'btn-primary') : btn('switch', 'Switch and open', attr('slug', slug) + attr('id', b.id), 'btn-primary'))
+        + (b.is_current
+          ? btn('open', 'Open', attr('slug', slug), 'btn-primary')
+          : btn('switch', 'Switch and open', attr('slug', slug) + attr('id', b.id) + attr('name', b.name) + ' title="Switch to this branch and open the writing view."', 'btn-primary')
+            + btn('switch-here', 'Switch', attr('slug', slug) + attr('id', b.id) + attr('name', b.name) + ' title="Switch to this branch and stay on this page."'))
         + link({ kind: 'read', slug, ref: 'branch:' + b.id }, 'Read')
-        + link(b.is_current ? { kind: 'compare', slug, a: 'snapshot:' + b.base_snapshot_id, b: 'branch:' + b.id } : { kind: 'compare', slug, a: 'branch:' + b.id, b: 'branch:' + (cur ? cur.id : b.id) }, 'Compare')
+        + link({ kind: 'compare', slug, a: 'branch:' + (cur ? cur.id : b.id), b: b.is_current ? 'snapshot:' + b.base_snapshot_id : 'branch:' + b.id }, 'Compare')
         + btn('rename', 'Rename', attr('slug', slug) + attr('id', b.id) + attr('name', b.name))
         + btn('delete-branch', 'Delete', attr('slug', slug) + attr('id', b.id) + attr('name', b.name) + (b.is_current ? ' disabled title="Switch to another branch first."' : ''))
-        + '</div></div>';
+        + '</div></div>'
+        + (isOpen ? '<div class="pj-branch-drafts" id="' + bodyId + '"><h4 class="pj-sub">Drafts</h4>'
+          + (list.length ? list.map((d) => draftRow(slug, d, cur, pinned(d), o.now)).join('') : '<p class="pj-empty">No drafts on this branch yet.</p>')
+          + '</div>' : '');
     }).join('');
   }
 
-  function draftRows(slug, s, now) {
-    const cur = s.branches.find((b) => b.is_current);
-    const branchName = {};
-    const baseOf = {};
-    s.branches.forEach((b) => { branchName[b.id] = b.name; baseOf[b.base_snapshot_id] = b.name; });
-    return s.snapshots.slice().reverse().map((d) => {
-      const pinned = baseOf[d.id];
-      return '<div class="pj-row" data-row="snapshot:' + esc(d.id) + '">'
-        + '<div class="pj-row-main"><span class="pj-row-name">' + esc(d.label) + '</span> <span class="pj-chip">' + esc(branchName[d.branch_id] || 'deleted branch') + '</span>'
-        + '<div class="pj-row-sub">' + esc(ago(d.created_at, now)) + (d.note ? ' · ' + esc(d.note) : '') + '</div></div>'
-        + '<div class="pj-row-actions">'
-        + link({ kind: 'read', slug, ref: 'snapshot:' + d.id }, 'Read')
-        + link({ kind: 'compare', slug, a: 'snapshot:' + d.id, b: 'branch:' + (cur ? cur.id : '') }, 'Compare')
-        + btn('branch', 'Branch from here', attr('slug', slug) + attr('id', d.id) + attr('name', d.label))
-        + btn('delete-draft', 'Delete', attr('slug', slug) + attr('id', d.id) + attr('name', d.label) + (pinned ? ' disabled title="' + esc('Where the open draft of ' + pinned + ' starts.') + '"' : ''))
-        + '</div></div>';
-    }).join('');
-  }
-
-  function historyHtml(slug, s, now) {
+  function historyHtml(slug, s, now, expanded) {
     if (!s.branches.length) {
-      return '<p class="pj-empty">No drafts yet. Saving one records the project as it is now; from then on you can branch from it, compare drafts and merge them.</p>'
-        + '<div class="pj-actions">' + btn('save', 'Save first draft', attr('slug', slug), 'btn-primary') + '</div>';
+      return '<p class="pj-empty">No drafts yet. Committing one records the project as it is now; from then on you can branch from it, compare drafts and merge them.</p>'
+        + '<div class="pj-actions">' + btn('save', 'Commit first draft', attr('slug', slug), 'btn-primary') + '</div>';
     }
     const cur = s.branches.find((b) => b.is_current);
     const h = cur && (s.head || {})[cur.id];
     const unchanged = h && !h.changed;
+    // Newest first, sorted once: the branch bodies and the leftover group keep the same order.
+    const drafts = s.snapshots.slice().reverse();
+    const baseOf = {};
+    const known = {};
+    s.branches.forEach((b) => { baseOf[b.base_snapshot_id] = b.name; known[b.id] = true; });
+    // A draft saved on a branch that was later deleted reaches its descendants but has no row
+    // to sit under, so it keeps a list of its own. It is the one place "Drafts" shows at the top.
+    const orphans = drafts.filter((d) => !known[d.branch_id]);
     return '<div class="pj-actions">'
-      + btn('save', 'Save draft', attr('slug', slug) + (unchanged ? ' disabled title="Nothing has changed since the last draft."' : ''), 'btn-primary')
-      + '<span class="pj-hint">Saves the open draft of ' + esc(cur ? cur.name : 'the current branch') + '.</span></div>'
+      + btn('save', 'Commit draft', attr('slug', slug) + (unchanged ? ' disabled title="Nothing has changed since the last draft."' : ''), 'btn-primary')
+      + '<span class="pj-hint">Commits the open draft of ' + esc(cur ? cur.name : 'the current branch') + ' as a new draft — your work is already in it.</span></div>'
       + '<div class="pj-graph">' + D.historyGraph.svg(s) + '</div>'
-      + '<h3 class="pj-sub">Branches</h3>' + branchRows(slug, s)
-      + '<h3 class="pj-sub">Drafts</h3>' + draftRows(slug, s, now);
+      + '<h3 class="pj-sub">Branches</h3>' + branchRows(slug, s, { expanded: expanded || {}, drafts, baseOf, now })
+      + (orphans.length
+        ? '<h3 class="pj-sub">Drafts from deleted branches</h3>' + orphans.map((d) => draftRow(slug, d, cur, baseOf[d.id], now)).join('')
+        : '');
   }
 
   function cardHtml(p, st, now) {
@@ -100,9 +126,9 @@ window.DASH = window.DASH || {};
     if (open) {
       if (!h || h.state === 'loading') body = '<p class="pj-empty">Loading history…</p>';
       else if (h.state === 'error') body = '<p class="pj-empty bad">' + esc(h.message) + '</p>';
-      else body = historyHtml(p.slug, h.data, now);
+      else body = historyHtml(p.slug, h.data, now, (st && st.drafts) || {});
     }
-    const id = 'pj-body-' + p.slug.replace(/[^a-z0-9_-]/gi, '_');
+    const id = 'pj-body-' + domId(p.slug);
     return '<section class="pj-card' + (open ? ' open' : '') + '" data-slug="' + esc(p.slug) + '">'
       + '<div class="pj-head"><button class="pj-toggle" data-act="toggle"' + attr('slug', p.slug) + ' aria-expanded="' + open + '" aria-controls="' + id + '">'
       + '<span class="pj-chev" aria-hidden="true"></span><span class="pj-name">' + esc(p.name || p.slug) + '</span></button>'
@@ -127,7 +153,7 @@ window.DASH = window.DASH || {};
 
   const S = { projects: [], state: {} };
   const pageEl = () => document.getElementById('projects-page');
-  const stateOf = (slug) => (S.state[slug] = S.state[slug] || { open: false, hist: null });
+  const stateOf = (slug) => (S.state[slug] = S.state[slug] || { open: false, hist: null, drafts: {} });
   const toast = (m, kind) => (D.efToast ? D.efToast(m, kind) : console.warn(m));
 
   const ctx = { projectName: (slug) => (S.projects.find((p) => p.slug === slug) || {}).name || slug };
@@ -244,10 +270,18 @@ window.DASH = window.DASH || {};
     });
   }
 
-  async function switchAndOpen(slug, branchId) {
+  // Switching with `open` false is what a merge needs: a branch can only be merged into
+  // once it is current, and reading that on the page you are already on saves the trip
+  // through the writing view and back. Nothing is lost by switching — `store.switch`
+  // parks the live database as the outgoing branch's head — so no confirmation is asked;
+  // a refusal (open staged drafts) arrives as the server's own sentence in a toast.
+  async function switchBranch(slug, branchId, name, open) {
     try {
       await D.historyApi(slug, 'POST', '/switch', { branch: branchId, confirm: true });
-      D.openProject(slug);
+      if (open) { D.openProject(slug); return; }
+      toast('Switched to “' + name + '”.');
+      await refresh(slug);
+      flash('branch:' + branchId);
     } catch (e) { toast(e.message, 'bad'); }
   }
 
@@ -259,9 +293,27 @@ window.DASH = window.DASH || {};
     setTimeout(() => row.classList.remove('pj-flash'), 1400);
   }
 
+  // A draft node in the graph names a row that may be inside a closed branch, so the branch
+  // is opened first: otherwise clicking a node would flash nothing.
+  function revealDraft(slug, snapshotId) {
+    const data = historyOf(slug);
+    const d = data && (data.snapshots || []).find((x) => x.id === snapshotId);
+    if (!d) return;
+    const st = stateOf(slug);
+    st.drafts = st.drafts || {};
+    if (st.drafts[d.branch_id]) return;
+    st.drafts[d.branch_id] = true;
+    render();
+  }
+
   function onClick(e) {
     const node = e.target.closest('.hg-node');
-    if (node) { flash(node.dataset.snapshot ? 'snapshot:' + node.dataset.snapshot : 'branch:' + node.dataset.branch); return; }
+    if (node) {
+      const card = e.target.closest('.pj-card');
+      if (node.dataset.snapshot && card) revealDraft(card.dataset.slug, node.dataset.snapshot);
+      flash(node.dataset.snapshot ? 'snapshot:' + node.dataset.snapshot : 'branch:' + node.dataset.branch);
+      return;
+    }
     const t = e.target.closest('[data-act]');
     if (!t || t.disabled) return;
     const { act, slug, id, name } = t.dataset;
@@ -269,8 +321,15 @@ window.DASH = window.DASH || {};
       const st = stateOf(slug);
       st.open = !st.open;
       if (st.open) loadHistory(slug); else render();
+    } else if (act === 'toggle-drafts') {
+      // Only markup moves: the drafts are already in the payload, so no refetch and no reload.
+      const st = stateOf(slug);
+      st.drafts = st.drafts || {};
+      st.drafts[id] = !st.drafts[id];
+      render();
     } else if (act === 'open') D.openProject(slug);
-    else if (act === 'switch') switchAndOpen(slug, id);
+    else if (act === 'switch') switchBranch(slug, id, name, true);
+    else if (act === 'switch-here') switchBranch(slug, id, name, false);
     else if (act === 'save') saveDialog(slug);
     else if (act === 'branch') branchDialog(slug, id, name);
     else if (act === 'rename') renameDialog(slug, id, name);

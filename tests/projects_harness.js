@@ -20,6 +20,7 @@ require(path.join(JS, 'drafts-common.js'));
 require(path.join(JS, 'reader.js'));
 require(path.join(JS, 'compare.js'));
 require(path.join(JS, 'merge.js'));
+require(path.join(JS, 'history-dialogs.js'));
 require(path.join(JS, 'projects.js'));
 require(path.join(JS, 'draft-chip.js'));
 
@@ -76,19 +77,65 @@ check('no label or name can open a tag', !/<img src=x|<script>|<b>x/.test(hostil
 check('no inline handler is built anywhere', !/\bon[a-z]+\s*=\s*["']/.test(hostileHtml.replace(/data-[a-z]+="[^"]*"/g, '')));
 
 // ─── the open card ───
-const open = (h, extra) => R.cardHtml(listed(extra), { open: true, hist: { state: 'ready', data: h } }, NOW);
+// Branch drafts are folded away by default, so most checks below open every branch: the
+// rows, their actions and their order are what those checks are about. `shut` is the same
+// card with every branch closed, which is what the page shows first.
+const open = (h, extra, drafts) => R.cardHtml(listed(extra), { open: true, drafts: drafts || { alt: true, main: true }, hist: { state: 'ready', data: h } }, NOW);
+const shut = (h) => open(h, {}, {});
 html = open(history());
-check('Save draft is enabled when the open draft changed', /data-act="save"(?![^>]*disabled)/.test(html));
+check('Commit draft is enabled when the open draft changed', /data-act="save"(?![^>]*disabled)/.test(html));
 const clean = history();
 clean.head.alt = { changed: false, changes: 0 };
-check('Save draft is disabled when nothing changed', /data-act="save"[^>]* disabled/.test(open(clean)));
+check('Commit draft is disabled when nothing changed', /data-act="save"[^>]* disabled/.test(open(clean)));
 check('the current branch offers Open, the other Switch and open', /data-act="open"[^>]*>Open</.test(html) && (html.match(/data-act="switch"/g) || []).length === 1);
+check('a branch that is not current also offers Switch on its own', /data-act="switch-here"[^>]*data-id="main"[^>]*>Switch</.test(html) && !/data-act="switch-here"[^>]*data-id="alt"/.test(html));
+check('Switch on its own names the project and the branch it switches to', /data-act="switch-here"[^>]*data-slug="save-the-children"[^>]*data-id="main"[^>]*data-name="main"/.test(html));
+check('Switch and open names the branch it opens too', /data-act="switch"[^>]*data-id="main"[^>]*data-name="main"/.test(html));
+check('the two switch buttons say what each does', /title="Switch to this branch and stay on this page\."/.test(html) && /title="Switch to this branch and open the writing view\."/.test(html));
+const altRow = html.slice(html.indexOf('data-row="branch:alt"'), html.indexOf('data-row="branch:main"'));
+check('the current branch row carries no switch at all', altRow.length > 0 && !/data-act="switch/.test(altRow));
 check('the current branch cannot be deleted', /data-act="delete-branch"[^>]*data-id="alt"[^>]* disabled/.test(html) && /data-act="delete-branch"[^>]*data-id="main"(?![^>]* disabled)/.test(html));
 check('a draft a branch starts from cannot be deleted', /data-act="delete-draft"[^>]*data-id="d3"[^>]* disabled/.test(html) && /data-act="delete-draft"[^>]*data-id="d2"[^>]* disabled/.test(html));
 check('a draft nothing starts from can be deleted', /data-act="delete-draft"[^>]*data-id="d1"(?![^>]* disabled)/.test(html));
 check('drafts are listed newest first', html.indexOf('data-row="snapshot:d3"') < html.indexOf('data-row="snapshot:d1"'));
 check('a branch row says what its open draft holds', /Open draft: 2 changes since Garden &lt;opening&gt;/.test(html) && /Open draft: no changes since Draft 2/.test(html));
-check('a project with no history offers a first save', /Save first draft/.test(open({ branches: [], snapshots: [], current: null, head: {}, picked_from: [] })));
+check('a project with no history offers a first commit', /Commit first draft/.test(open({ branches: [], snapshots: [], current: null, head: {}, picked_from: [] })));
+check('the projects page never tells the reader to save their work', !/Save (first )?draft/.test(html) && /Commit draft/.test(html) && /your work is already in it/.test(html));
+
+// ─── the branch disclosure ───
+// One line per branch until a branch is asked: the page opens with the graph and the branches,
+// not with every draft the project has ever recorded.
+const closed = shut(history());
+check('every branch starts closed, so no draft is drawn', !/data-row="snapshot:/.test(closed) && !/pj-branch-drafts/.test(closed) && (closed.match(/data-act="toggle-drafts"[^>]*aria-expanded="false"/g) || []).length === 2);
+check('a closed branch names the drafts it holds', /pj-chip">1 draft</.test(closed) && /pj-chip">2 drafts</.test(closed));
+check('the branch row is the control, and points at the body it would open', /data-act="toggle-drafts"[^>]*data-slug="save-the-children"[^>]*data-id="alt"[^>]*aria-controls="pj-drafts-save-the-children-alt"/.test(closed));
+check('opening one branch draws only its own drafts', (() => {
+  const one = open(history(), {}, { alt: true });
+  return /id="pj-drafts-save-the-children-alt"/.test(one) && /data-row="snapshot:d3"/.test(one) && !/data-row="snapshot:d1"/.test(one) && !/data-row="snapshot:d2"/.test(one);
+})());
+check('an open branch says Drafts, and the closed ones still say nothing', (() => {
+  const one = open(history(), {}, { alt: true });
+  const body = one.slice(one.indexOf('id="pj-drafts-save-the-children-alt"'), one.indexOf('data-row="branch:main"'));
+  return /<h4 class="pj-sub">Drafts<\/h4>/.test(body) && (one.match(/<h[34] class="pj-sub">Drafts<\/h[34]>/g) || []).length === 1;
+})());
+check('a draft inside its branch does not repeat the branch name', (() => {
+  const one = open(history(), {}, { alt: true });
+  const body = one.slice(one.indexOf('id="pj-drafts-save-the-children-alt"'), one.indexOf('data-row="branch:main"'));
+  return body.length > 0 && !/pj-chip/.test(body) && !/Garden &lt;opening&gt;.*pj-chip/.test(body);
+})());
+check('the expanded row reports its state to assistive tech', /aria-expanded="true"/.test(open(history(), {}, { alt: true })));
+check('a branch with no drafts of its own says so', (() => {
+  const h = history();
+  h.snapshots = h.snapshots.filter((s) => s.branch_id !== 'main');
+  const one = open(h, {}, { main: true });
+  return /No drafts on this branch yet\./.test(one) && /pj-chip">no drafts</.test(one);
+})());
+check('a draft whose branch was deleted keeps a list of its own', (() => {
+  const h = history();
+  h.snapshots.push(snap('d5', 'gone', 'After the branch went', ['d2']));
+  const closedOrphan = shut(h);
+  return /Drafts from deleted branches/.test(closedOrphan) && /data-row="snapshot:d5"/.test(closedOrphan) && /After the branch went/.test(closedOrphan) && !/data-row="snapshot:d1"/.test(closedOrphan);
+})());
 
 // ─── graph geometry ───
 const g = G.layout(history());
@@ -160,21 +207,36 @@ check('a long label is clipped', /…/.test(G.svg(Object.assign(history(), { sna
 const C = global.DASH.draftChip;
 const status = (extra) => Object.assign({ branch_count: 2, current_branch: 'alt', current_draft: 'Garden opening', changes_since_save: 0, next_draft_number: 2 }, extra || {});
 check('an unknown status draws nothing', C.render(null) === '');
-check('a project with no history offers a first save', /No drafts yet/.test(C.render(status({ branch_count: 0 }))) && /Save first draft/.test(C.render(status({ branch_count: 0 }))));
+check('a project with no history offers a first commit', /No drafts yet/.test(C.render(status({ branch_count: 0 }))) && /Commit first draft/.test(C.render(status({ branch_count: 0 }))));
 check('the chip names branch and draft', /alt · Garden opening/.test(C.render(status())));
-check('a clean project has Save draft disabled and says why', /data-dc="save" disabled title="Nothing has changed since Garden opening\."/.test(C.render(status())) && !/dc-chip changed/.test(C.render(status())));
-check('unsaved changes mark the chip and enable Save draft', /dc-chip changed/.test(C.render(status({ changes_since_save: 3 }))) && /3 changes/.test(C.render(status({ changes_since_save: 3 }))) && /data-dc="save">Save draft/.test(C.render(status({ changes_since_save: 3 }))));
+check('a clean project has Commit draft disabled and says why', /data-dc="save" disabled title="Nothing has changed since Garden opening\."/.test(C.render(status())) && !/dc-chip changed/.test(C.render(status())));
+check('unsaved changes mark the chip and enable Commit draft', /dc-chip changed/.test(C.render(status({ changes_since_save: 3 }))) && /3 changes/.test(C.render(status({ changes_since_save: 3 }))) && /data-dc="save">Commit draft/.test(C.render(status({ changes_since_save: 3 }))));
 check('one change is singular', /· 1 change"/.test(C.render(status({ changes_since_save: 1 }))));
 check('the chip links to the projects page by data attribute, not a handler', /data-dc="projects"/.test(C.render(status())) && !/\bon[a-z]+\s*=/.test(C.render(status())));
 check('a hostile branch or draft name cannot open a tag', !/<img|<script/.test(C.render(status({ current_branch: '<img src=x>', current_draft: '"><script>' }))));
+check('the chip never tells the reader to save their work', !/Save (first )?draft/.test(C.render(status())) && !/Save (first )?draft/.test(C.render(status({ branch_count: 0 }))));
+
+// ─── the commit dialog (the one the chip and the projects page share) ───
+// `efDialog` needs a DOM, so it is stubbed and its options are read instead: the copy is
+// what this checks, and the copy is what the two surfaces render.
+const Dl = global.DASH.historyDialogs;
+const asked = [];
+DASH.efDialog = (o) => { asked.push(o); return { el: { querySelector: () => ({ focus() {} }) } }; };
+Dl.saveDraft({ slug: 'p', branchName: 'alt', next: 3 });
+Dl.saveDraft({ slug: 'p', branchName: null, next: 1 });
+check('the commit dialog asks to commit, not to save', asked[0].kicker === 'Commit draft' && asked[0].confirm === 'Commit draft' && asked[0].title === 'Commit “alt” as a draft');
+check('the first commit has its own title', asked[1].title === 'Commit the first draft');
+check('the dialog says the work is already in the draft', /Your work is already in this draft\./.test(asked[0].bodyHtml) && /branch from, compare and merge/.test(asked[0].bodyHtml));
+check('no word of the dialog says save', !/Save/.test(asked[0].kicker + asked[0].title + asked[0].confirm + asked[0].bodyHtml));
+delete DASH.efDialog;
 
 // ─── links from the projects page ───
 const hrefs = (h) => (h.match(/href="([^"]+)"/g) || []).map((x) => decodeURIComponent(x.slice(6, -1)));
 const rows = open(history());
 check('a branch row links to reading its open draft', hrefs(rows).includes('#/drafts/save-the-children/read/branch:alt'));
-check('the current branch compares its last draft with its open draft', hrefs(rows).includes('#/drafts/save-the-children/compare/snapshot:d3/branch:alt'));
-check('another branch compares its open draft with the current branch', hrefs(rows).includes('#/drafts/save-the-children/compare/branch:main/branch:alt'));
-check('a draft compares with the current branch', hrefs(rows).includes('#/drafts/save-the-children/compare/snapshot:d1/branch:alt') && hrefs(rows).includes('#/drafts/save-the-children/read/snapshot:d1'));
+check('a compare opens on the current branch, so a merge needs no swap', hrefs(rows).includes('#/drafts/save-the-children/compare/branch:alt/snapshot:d3'));
+check('another branch is B, so the merge goes into the current one', hrefs(rows).includes('#/drafts/save-the-children/compare/branch:alt/branch:main'));
+check('a saved draft is B, against the current branch on A', hrefs(rows).includes('#/drafts/save-the-children/compare/branch:alt/snapshot:d1') && hrefs(rows).includes('#/drafts/save-the-children/read/snapshot:d1'));
 
 // ─── the line diff ───
 const T = global.DASH.textDiff;
@@ -303,7 +365,7 @@ const fieldItem = (key, state, extra) => Object.assign({ key, kind: 'field', typ
 
 check('a decision that nobody answered says it needs a choice, and shows no option as chosen', (() => { const h = Mg.decisionHtml(dec('D2', { ours: 'a', theirs: 'b' }), mm()); return /needs your choice/.test(h) && !/mg-opt on/.test(h); })());
 check('an answered decision is marked, with its choice pressed', (() => { const h = Mg.decisionHtml(dec('D2', { set_by: 'user', choice: 'theirs', ours: 'a', theirs: 'b' }), mm()); return /answered/.test(h) && /mg-opt on" data-mg="choose"[^>]*data-choice="theirs"/.test(h); })());
-check('D2 offers Keep mine, Take theirs and Write my own, and shows both values', (() => { const h = Mg.decisionHtml(dec('D2', { ours: 'old', theirs: 'new' }), mm()); return />Keep mine</.test(h) && />Take theirs</.test(h) && />Write my own</.test(h) && /cp-val a">[^]*old/.test(h) && /cp-val b">[^]*new/.test(h); })());
+check('D2 offers the two sides by name, and both values under their names', (() => { const h = Mg.decisionHtml(dec('D2', { ours: 'old', theirs: 'new' }), mm()); return />Keep main</.test(h) && />Take from Experiment 1</.test(h) && />Write my own</.test(h) && /mg-who">main</.test(h) && /mg-who">Experiment 1</.test(h) && /cp-val a">[^]*old/.test(h) && /cp-val b">[^]*new/.test(h); })());
 check('D2 custom shows an editor holding the typed value, escaped', (() => { const h = Mg.decisionHtml(dec('D2', { set_by: 'user', choice: 'custom', value: 'a <b>x</b>', ours: 'a', theirs: 'b' }), mm()); return /<textarea[^>]*data-mg="val"[^>]*>a &lt;b&gt;x&lt;\/b&gt;<\/textarea>/.test(h) && !/<b>x/.test(h); })());
 check('choosing custom on D2 starts empty, so "custom" cannot write theirs by accident', (() => { const h = Mg.decisionHtml(dec('D2', { theirs: 'b', choice: 'custom' }), mm()); return Mg.starter(dec('D2', { theirs: 'b' }), 'custom') === undefined && /<textarea[^>]*data-mg="val"[^>]*><\/textarea>/.test(h); })());
 check('re-choosing custom on D2 keeps the value already typed', Mg.starter(dec('D2', { choice: 'custom', value: 'mine', theirs: 'b' }), 'custom') === 'mine');
@@ -312,7 +374,18 @@ check('D4 names the holder, and its custom answer is a list of roles', (() => { 
 check('D1 keep-both offers the suggested id and the name to change', (() => { const h = Mg.decisionHtml(dec('D1', { options: ['keep-mine', 'take-theirs', 'keep-both', 'combine'], choice: 'keep-both', set_by: 'user', suggested_id: 'k-2', ours: { id: 'k', fields: { name: 'Mine' } }, theirs: { id: 'k', fields: { name: 'Theirs' } } }), mm()); return /data-part="id"[^>]*value="k-2"/.test(h) && /data-field="name"[^>]*value="Theirs"/.test(h) && />Combine field by field</.test(h); })());
 check('D1 uses a title when the entity has no name', /data-field="title"/.test(Mg.decisionHtml(dec('D1', { options: ['keep-both'], choice: 'keep-both', set_by: 'user', theirs: { fields: { title: 'T' } }, ours: { fields: {} } }), mm())));
 check('D7 shows both orders by name and arranges with buttons, the ends disabled', (() => { const h = Mg.decisionHtml(dec('D7', { key: 'order:scene:sq#D7', item: 'order:scene:sq', ours: ['s1', 's2'], theirs: ['s2', 's1'], set_by: 'user', choice: 'custom', value: ['s2', 's1'] }), mm()); return /Order of scenes in The road/.test(h) && /<ol class="mg-order"><li><span>The gate<\/span><button[^>]*data-i="0"[^>]*disabled/.test(h) && /data-i="1"[^>]*data-dir="1"[^>]*disabled/.test(h); })());
-check('D9 words its options by which side deleted', (() => { const ours = Mg.decisionHtml(dec('D9', { options: ['keep-mine', 'take-theirs'], deleted_on: 'ours' }), mm()); const theirs = Mg.decisionHtml(dec('D9', { options: ['keep-mine', 'take-theirs'], deleted_on: 'theirs' }), mm()); return />Keep it deleted</.test(ours) && />Restore it, with B’s changes</.test(ours) && />Keep it, with my changes</.test(theirs) && />Delete it</.test(theirs); })());
+check('D9 words its options by which side deleted, naming the side it keeps', (() => { const ours = Mg.decisionHtml(dec('D9', { options: ['keep-mine', 'take-theirs'], deleted_on: 'ours' }), mm()); const theirs = Mg.decisionHtml(dec('D9', { options: ['keep-mine', 'take-theirs'], deleted_on: 'theirs' }), mm()); return />Keep it deleted</.test(ours) && />Restore it, with Experiment 1’s changes</.test(ours) && />Keep it, with main’s changes</.test(theirs) && />Delete it</.test(theirs); })());
+
+// One writer owns both sides, so the words are the names the page already shows: the branch
+// being merged into, and the draft or branch the changes come from.
+check('the sides are named by the server, and the page prints what it sent', (() => {
+  const h = Mg.decisionHtml(dec('D2', { ours: 'a', theirs: 'b' }), mm({}, { session: { side_labels: { target: 'main', source: 'Draft 7' } } }));
+  return />Keep main</.test(h) && />Take from Draft 7</.test(h) && /mg-who">Draft 7</.test(h);
+})());
+check('two sides with the same name fall back to where they are', (() => {
+  const h = Mg.decisionHtml(dec('D2', { ours: 'a', theirs: 'b' }), mm({}, { target: { id: 'alt', name: 'alt' }, session: { side_labels: { target: 'alt', source: 'alt' } } }));
+  return />Keep this draft</.test(h) && />Take from the other draft</.test(h) && !/Keep alt</.test(h);
+})());
 const choices = [{ id: 'sq', name: 'The road', children: [{ id: 's1', name: 'The <i>farm</i>' }, { id: 's2', name: 'The gate' }] }, { id: 'sq2', name: 'The city', children: [] }];
 const d3 = (extra) => dec('D3', Object.assign({ key: 'entity:scene:n#D3', item: 'entity:scene:n', options: ['proposed', 'pick'], choice: 'proposed', parent: 'scene:sq', proposal: { after: 's1', before: null }, choices, message: '“New” will go after “The farm” in “The road”.' }, extra || {}));
 check('D3 states where the scene goes and offers the proposal or a place of your choosing', (() => { const h = Mg.decisionHtml(d3(), mm()); return /will go after/.test(h) && />As proposed</.test(h) && />Choose where…</.test(h) && !/data-part="container"/.test(h); })());
@@ -354,7 +427,7 @@ let mh = Mg.html(mm({ items, decisions: [], open: [] }));
 check('changes are grouped by entity, in the order the app lists types (scenes before characters)', mh.indexOf('data-group="scene:s2"') > -1 && mh.indexOf('data-group="scene:s2"') < mh.indexOf('data-group="character:k"'));
 check('what is only on your side is hidden behind a counted toggle, and same-on-both never shows', !/data-item="field:character:k:name"/.test(mh) && /Show the 1 change that only exist/.test(mh) && !/field:character:k:same/.test(mh));
 check('ticking the toggle shows the your-side-only change, with its tick disabled', (() => { const h = Mg.html(mm({ items }, { showKept: true })); return /data-item="field:character:k:name"/.test(h) && /data-key="field:character:k:name"[^>]*disabled/.test(h); })());
-check('a new entity says it is new in B and a one-sided change says it changed in B', /new in B/.test(mh) && /changed in B/.test(mh) && /changed on both sides/.test(mh));
+check('an item says which side it changed in, by name', /new in Experiment 1/.test(mh) && /changed in Experiment 1/.test(mh) && /changed in both/.test(mh));
 check('nothing ticked: Apply and Preview are off, and the footer says what to do', /data-mg="apply" disabled/.test(mh) && /data-mg="preview" disabled/.test(mh) && /Tick something to bring first/.test(mh));
 mh = Mg.html(mm({ items }, { selected: new Set(['field:character:k:one_sentence']) }));
 check('with something ticked and nothing open, Apply and Preview are on', !/data-mg="apply" disabled/.test(mh) && !/data-mg="preview" disabled/.test(mh) && /1 item ticked/.test(mh));
@@ -365,7 +438,11 @@ check('an open decision lists in the panel and keeps Apply off, saying how many'
 check('a stale plan says so, offers a refresh and keeps Apply off', (() => { const h = Mg.html(mm({ items }, { stale: true, selected: new Set(['field:character:k:one_sentence']) })); return /data-mg="replan"/.test(h) && /data-mg="apply" disabled/.test(h); })());
 check('an imprecise base is explained', /more than one common ancestor/.test(Mg.html(mm({ items }, { imprecise: true }))));
 check('the merge names its target and source', /Merge into main/.test(mh) && /from Experiment 1/.test(mh));
-check('the summary counts what can be brought, the clashes and the your-side-only changes', /3 changes can be brought, 1 of them clashes with yours · 1 only on your side/.test(mh));
+check('no card, chip or sentence in the merge page says mine or theirs', (() => {
+  const page = mh + Mg.html(mm({ items }, { selected: new Set(['entity:scene:s2']) }));
+  return !/\bMine\b|\bTheirs\b|\bmine\b|\btheirs\b|your side|in B\b/.test(page.replace(/data-[a-z]+="[^"]*"/g, ''));
+})());
+check('the summary counts what can be brought, the clashes and the one-sided changes', /3 changes can be brought, 1 of them clashes with main · 1 only in main/.test(mh));
 
 const scriptRow = { id: 's2', status: 'edited', items: ['entity:scene:s2', 'field:scene:s2:place', 'field:scene:s2:gone'], placement: {}, text: { a: 'a', b: 'b' }, number: { a: 1, b: 1 }, blocks: { a: [{ type: 'heading', text: 'INT. A' }], b: [{ type: 'heading', text: 'INT. B' }] } };
 const sitems = [{ key: 'entity:scene:s2', kind: 'entity', type: 'scene', id: 's2', state: 'take' }, fieldItem('field:scene:s2:place', 'take', { type: 'scene', id: 's2', name: 'place', value: 'x' }), fieldItem('field:scene:s2:gone', 'keep', { type: 'scene', id: 's2', name: 'gone' })];

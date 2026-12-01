@@ -258,7 +258,12 @@ def _plan(project_path: Path, session: dict, branch: dict | None = None) -> dict
         theirs = stack.enter_context(_source_view(project_path, session))
         ours = stack.enter_context(_target_view(project_path, branch))
         planned = plan.plan(
-            base, ours, theirs, selection=session["selection"], decisions=session["decisions"]
+            base,
+            ours,
+            theirs,
+            selection=session["selection"],
+            decisions=session["decisions"],
+            labels=_side_labels(project_path, session, branch),
         )
     return {**planned, "fingerprint": session["target_fingerprint"]}
 
@@ -395,6 +400,7 @@ def show(project_path: Path, session_id: str) -> dict:
     return {
         **session,
         "plan": planned,
+        "side_labels": _side_labels(project_path, session, target),
         "stale": bool(execute.stale(planned, _fingerprint(project_path, branch))),
         "imprecise_base": bool(found["imprecise"]),
     }
@@ -543,6 +549,32 @@ def _taken_from(project_path: Path, session: dict) -> str | None:
         return None
     clean = _fingerprint(project_path, branch) == saved["fingerprint"]
     return saved["id"] if clean else None
+
+
+def _side_short(project_path: Path, session: dict) -> str:
+    """The source in a word or two: a branch's name, or a draft's label."""
+    source = session["source"]
+    if source["kind"] == "branch":
+        return store.get_branch(project_path, source["id"])["name"]
+    for draft in store.list_branches(project_path)["snapshots"]:
+        if draft["id"] == source["id"]:
+            return draft["label"] or draft["id"]
+    return source["id"]
+
+
+def _side_labels(project_path: Path, session: dict, branch: dict) -> dict:
+    """What the two sides are called in a sentence (§7.5).
+
+    One writer owns both sides, so "mine" and "theirs" describe a situation that does not
+    exist here: the sides are the branch being merged into and the draft or branch the
+    changes come from. A draft may be labelled whatever its author typed, including the
+    branch's own name, so equal words fall back to a position — two buttons reading
+    "Keep alt" and "Take from alt" would be worse than the words being replaced.
+    """
+    tried = (branch["name"], _side_short(project_path, session))
+    if not tried[1] or tried[0].casefold() == tried[1].casefold():
+        return dict(plan.SIDE_WORDS)
+    return {"target": tried[0], "source": tried[1]}
 
 
 def _source_name(project_path: Path, session: dict) -> str:
