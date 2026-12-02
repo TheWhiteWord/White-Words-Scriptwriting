@@ -7,5 +7,11 @@ __pycache__/
 *.db-shm
 *.db-wal
 
+# uv writes this on any `uv run`. The project installs from pyproject.toml and
+# documents no uv workflow, so the resolution is a local tool artefact rather
+# than a decision about what version we ship — and committing it would pin the
+# dependencies the project deliberately leaves loose.
+uv.lock
+
 # The bundled demo ships as a database; every other .db is a build artefact.
 !src/white_words/scriptwriting/data/demo/**/*.db
